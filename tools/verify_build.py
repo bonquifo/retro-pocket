@@ -9,6 +9,8 @@ pygame-ce and emulators, as playing a game would:
   - Python runs as the expected CPU architecture, and imports the build's code
   - the catalogue loads; app.py starts and prints its help
   - pygame-ce opens a window (SDL's dummy driver, or a real one with --window)
+    and draws the launch screen, with the logo as its icon
+  - macOS: iconutil unpacks the app icon that Info.plist names
   - the mGBA core loads and emulates a test cartridge, and saves
   - each system's emulator is found and built for this CPU
   - --network: box art downloads over HTTPS and matches its pinned digest
@@ -155,6 +157,24 @@ def main(argv=None):
             pg.quit()
         return f'pygame-ce {pg.version.ver}, SDL {".".join(map(str, pg.get_sdl_version()))}, {driver} {size}'
     checks.run('pygame window', window)
+
+    if sys.platform == 'darwin':
+        def app_icon():
+            # macOS's own iconutil must be able to unpack the icon Info.plist names.
+            import plistlib
+            contents = app_dir.parents[1]  # <name>.app/Contents/Resources/app
+            name = plistlib.loads((contents / 'Info.plist').read_bytes()).get('CFBundleIconFile')
+            if not name:
+                raise RuntimeError('Info.plist names no CFBundleIconFile')
+            icon = contents / 'Resources' / (name if name.endswith('.icns') else f'{name}.icns')
+            iconset = scratch / 'icon.iconset'
+            result = subprocess.run(['/usr/bin/iconutil', '-c', 'iconset', str(icon), '-o', str(iconset)],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            images = sorted(path.name for path in iconset.glob('*.png'))
+            if result.returncode or 'icon_512x512@2x.png' not in images:
+                raise RuntimeError(f'iconutil: exit {result.returncode}, {images}; {result.stderr.strip()[-300:]}')
+            return f'{icon.name}: {len(images)} images, up to 1024x1024'
+        checks.run('app icon', app_icon)
 
     def mgba():
         from core import Core, locate_core

@@ -13,6 +13,7 @@ Mac. Each app is self-contained:
       Info.plist
       MacOS/RetroPocket          launcher script (the app's executable)
       MacOS/python3.12           relocatable CPython for this architecture
+      Resources/RetroPocket.icns the app icon (tools/app_icon.py)
       Resources/python/          its standard library, pygame-ce and certifi
       Resources/app/             Retro Pocket, with its emulators in emulators/
 
@@ -34,6 +35,7 @@ import tarfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_icon  # noqa: E402
 import bundle  # noqa: E402
 from bundle import CACHE, ROOT, add_python_file  # noqa: E402
 import install_emulators as emulators  # noqa: E402
@@ -75,6 +77,7 @@ PYTHON_EXCLUDE = ('bin/', 'include/', 'share/', 'lib/libpython3.12.dylib', 'lib/
                   'lib/python3.12/turtledemo/', 'lib/python3.12/ensurepip/_bundled/',
                   'lib/python3.12/site-packages/pip/', 'lib/python3.12/site-packages/pip-')
 SITE_PACKAGES = 'Contents/Resources/python/lib/python3.12/site-packages/'
+ICON = 'Contents/Resources/RetroPocket.icns'
 
 LAUNCHER = r'''#!/bin/sh
 # Retro Pocket for macOS ({label}): starts the game library with the Python
@@ -154,6 +157,7 @@ def info_plist(target: Target):
         'CFBundleDisplayName': 'Retro Pocket',
         'CFBundleIdentifier': 'local.retropocket.RetroPocket',
         'CFBundleExecutable': 'RetroPocket',
+        'CFBundleIconFile': 'RetroPocket',  # Resources/RetroPocket.icns
         'CFBundlePackageType': 'APPL',
         'CFBundleInfoDictionaryVersion': '6.0',
         'CFBundleShortVersionString': '.'.join(map(str, release[:3])),
@@ -172,6 +176,7 @@ REQUIRED = {  # path in the app: must be executable
     SITE_PACKAGES + 'pygame/__init__.py': False, SITE_PACKAGES + 'certifi/cacert.pem': False,
     'Contents/Resources/app/app.py': False, 'Contents/Resources/app/catalog.json': False,
     'Contents/Resources/app/updater.py': False, 'Contents/Resources/app/build-info.json': False,
+    ICON: False,
 }
 
 
@@ -226,6 +231,12 @@ def verify(zip_path: Path, target: Target):
                     return resolve('/'.join((base, *parts[index:])), depth + 1)
             return path
         problems += [f'broken link: {name}' for name in links if resolve(name) not in names | folders]
+        if ICON in names:
+            try:
+                if 'ic10' not in {kind for kind, _ in app_icon.read_icns(archive.read(f'{app}/{ICON}'))}:
+                    problems.append('app icon without its 1024-pixel image')
+            except ValueError as error:
+                problems.append(f'damaged app icon: {error}')
         for name, mode in modes.items():
             info = infos[f'{app}/{name}']
             if stat.S_ISLNK(mode) or info.file_size < 64:
@@ -258,6 +269,7 @@ def build(target: Target, output: Path):
     try:
         out.file('Contents/Info.plist', info_plist(target))
         out.file('Contents/PkgInfo', b'APPL????')
+        out.file(ICON, app_icon.icns())
         out.file('Contents/MacOS/RetroPocket', LAUNCHER.format(arch=target.arch, label=target.label).encode(), 0o755)
         add_python(out, python)
         for wheel in wheels:

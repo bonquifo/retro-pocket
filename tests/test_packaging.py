@@ -134,6 +134,7 @@ class MacBuildCheckTest(unittest.TestCase):
         files = {name: (b'#!/bin/sh\n' if executable else b'data', 0o755 if executable else 0o644)
                  for name, executable in build_macos.REQUIRED.items()}
         files['Contents/MacOS/python3.12'] = (macho(ARM64), 0o755)
+        files[build_macos.ICON] = (b'icns\0\0\0\x14ic10\0\0\0\x0cdata', 0o644)  # Only the structure is checked
         files.update(changes)
         return files
 
@@ -147,6 +148,7 @@ class MacBuildCheckTest(unittest.TestCase):
             'no arm64 code': self.complete(**{'Contents/Resources/app/emulators/x.dylib': (macho(X86_64), 0o755)}),
             'unsigned arm64': self.complete(**{'Contents/Resources/lib.so': (macho(ARM64, signed=False), 0o755)}),
             'broken link': self.complete(**{'Contents/Frameworks/X.framework/X': ('Versions/Current/X', 'link')}),
+            'damaged app icon': self.complete(**{build_macos.ICON: (b'not an icon', 0o644)}),
         }
         for problem, files in cases.items():
             with self.subTest(problem=problem):

@@ -1,6 +1,6 @@
 """Retro Pocket's launch screen and logo: a pixel-art handheld rising out of a pocket.
 
-The logo is drawn from the pixel maps below, so it needs no image files and
+The logo is drawn from logo.py's pixel maps, so it needs no image files and
 stays sharp at any whole-number scale. The window icon is the same logo.
 """
 from functools import lru_cache
@@ -8,65 +8,12 @@ import time
 
 import pygame as pg
 
+import logo as logo_art
+
 # The library's colours (app.py).
 BG, SURFACE, INK, MUTED, ACCENT, HINT = '#121820', '#283546', '#f2f6fc', '#bac9da', '#a9ebad', '#7f91a6'
 
-PALETTE = {
-    'k': '#0a0e13',  # Outline, d-pad
-    'B': '#dde5ee',  # Shell
-    'b': '#b3c0cf',  # Shell, shaded edge
-    'f': '#283546',  # Screen bezel
-    's': '#a9ebad',  # Screen
-    'd': '#123323',  # Screen picture
-    'r': '#ff8a80',  # Buttons
-    'p': '#35557d',  # Pocket
-    'q': '#284466',  # Pocket hem
-    't': '#a9ebad',  # Stitching
-}
-SCREEN_OFF = {'s': '#1d2c27', 'd': '#1d2c27'}
-
-DEVICE = (
-    '.kkkkkkkkkkkk.',
-    'kBBBBBBBBBBBbk',
-    'kBffffffffffbk',
-    'kBfssssssssfbk',
-    'kBfsssdssssfbk',
-    'kBfsssddsssfbk',
-    'kBfsssdddssfbk',
-    'kBfsssddsssfbk',
-    'kBfsssdssssfbk',
-    'kBfssssssssfbk',
-    'kBffffffffffbk',
-    'kBBBBBBBBBBBbk',
-    'kBBkBBBBBBrBbk',
-    'kBkkkBBBBrBBbk',
-    'kBBkBBBBBBBBbk',
-    'kBBBBBBBBBBBbk',
-    'kBBBBBBBBBBBbk',
-    '.kkkkkkkkkkkk.',
-)
-POCKET = (
-    'kkkkkkkkkkkkkkkkkkkkkk',
-    'kqqqqqqqqqqqqqqqqqqqqk',
-    'kq' + 'tq' * 9 + 'qk',
-    'kqqqqqqqqqqqqqqqqqqqqk',
-    'kppppppppppppppppppppk',
-    'kptpppppppppppppppptpk',
-    'kppppppppppppppppppppk',
-    'kptpppppppppppppppptpk',
-    'kppppppppppppppppppppk',
-    'kptpppppppppppppppptpk',
-    'kppppppppppppppppppppk',
-    '.kkpt' + 'p' * 12 + 'tpkk.',
-    '...kkpt' + 'p' * 8 + 'tpkk...',
-    '.....kkpt' + 'p' * 4 + 'tpkk.....',
-    '.......kkpttpkk.......',
-    '.........kkkk.........',
-)
-LOGO_W = len(POCKET[0])
-DEVICE_X = (LOGO_W - len(DEVICE[0])) // 2
-POCKET_Y = 15                       # The device shows above this row
-LOGO_H = POCKET_Y + len(POCKET)
+LOGO_W, LOGO_H = logo_art.WIDTH, logo_art.HEIGHT
 RISE_ROWS = 11                      # How deep in the pocket the device starts
 
 # Seconds from launch.
@@ -76,22 +23,14 @@ SHORTEST, LONGEST = 1.6, 4.0        # Shown at least this long, longer while gam
 FADE = 0.35                         # Cross-fade into the library
 
 
-def _paint(surface, rows, x, y, colours, clip_rows=None):
-    for row, line in enumerate(rows):
-        if clip_rows is not None and y + row >= clip_rows:
-            break
-        for col, key in enumerate(line):
-            if key != '.':
-                surface.set_at((x + col, y + row), colours.get(key, PALETTE[key]))
-
-
 @lru_cache(maxsize=64)
 def logo(scale=1, rise=0, screen_on=True):
     """The logo, ``scale`` screen pixels to a logo pixel; ``rise`` rows of the device still in the pocket."""
     art = pg.Surface((LOGO_W, LOGO_H), pg.SRCALPHA)
-    colours = PALETTE if screen_on else {**PALETTE, **SCREEN_OFF}
-    _paint(art, DEVICE, DEVICE_X, rise, colours, clip_rows=POCKET_Y)
-    _paint(art, POCKET, 0, POCKET_Y, colours)
+    for y, row in enumerate(logo_art.pixels(rise, screen_on)):
+        for x, colour in enumerate(row):
+            if colour is not None:
+                art.set_at((x, y), colour)
     return pg.transform.scale(art, (LOGO_W * scale, LOGO_H * scale)) if scale != 1 else art
 
 

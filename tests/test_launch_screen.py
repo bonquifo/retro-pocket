@@ -9,6 +9,8 @@ try:
 except ImportError:
     pg = None
 
+import logo
+
 if pg is not None:
     import launch_screen
     from launch_screen import LaunchScreen
@@ -19,24 +21,24 @@ GAME = {'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998}
 @unittest.skipIf(pg is None, 'pygame-ce not installed')
 class LogoTest(unittest.TestCase):
     def test_pixel_maps(self):
-        for rows in (launch_screen.DEVICE, launch_screen.POCKET):
+        for rows in (logo.DEVICE, logo.POCKET):
             self.assertEqual(len({len(row) for row in rows}), 1)
-            self.assertLessEqual(set(''.join(rows)), set(launch_screen.PALETTE) | {'.'})
+            self.assertLessEqual(set(''.join(rows)), set(logo.PALETTE) | {'.'})
         self.assertEqual(launch_screen.logo(3).get_size(), (launch_screen.LOGO_W * 3, launch_screen.LOGO_H * 3))
 
     def test_device_rises_and_its_screen_lights_up(self):
-        top = (launch_screen.DEVICE_X + 1, 0)  # The device's top edge when fully out
+        top = (logo.DEVICE_X + 1, 0)  # The device's top edge when fully out
         self.assertEqual(launch_screen.logo(1, 0).get_at(top).a, 255)
         self.assertEqual(launch_screen.logo(1, 3).get_at(top).a, 0)
         # Nothing of the device shows below the pocket, however deep it is.
-        bottom = launch_screen.logo(1, 0).subsurface((0, launch_screen.POCKET_Y, launch_screen.LOGO_W,
-                                                      len(launch_screen.POCKET)))
-        deep = launch_screen.logo(1, launch_screen.RISE_ROWS).subsurface(bottom.get_rect().move(0, launch_screen.POCKET_Y))
+        bottom = launch_screen.logo(1, 0).subsurface((0, logo.POCKET_Y, launch_screen.LOGO_W,
+                                                      len(logo.POCKET)))
+        deep = launch_screen.logo(1, launch_screen.RISE_ROWS).subsurface(bottom.get_rect().move(0, logo.POCKET_Y))
         self.assertEqual(pg.image.tobytes(bottom, 'RGBA'), pg.image.tobytes(deep, 'RGBA'))
-        screen = (launch_screen.DEVICE_X + 4, 3)
-        self.assertEqual(launch_screen.logo(1, 0, screen_on=True).get_at(screen), pg.Color(launch_screen.PALETTE['s']))
+        screen = (logo.DEVICE_X + 4, 3)
+        self.assertEqual(launch_screen.logo(1, 0, screen_on=True).get_at(screen), pg.Color(logo.PALETTE['s']))
         self.assertEqual(launch_screen.logo(1, 0, screen_on=False).get_at(screen),
-                         pg.Color(launch_screen.SCREEN_OFF['s']))
+                         pg.Color(logo.SCREEN_OFF['s']))
 
     def test_window_icon(self):
         icon = launch_screen.window_icon(64)
