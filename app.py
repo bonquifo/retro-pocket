@@ -14,6 +14,7 @@ import compat
 import covers
 import updater
 from core import locate_core  # noqa: F401  (re-exported for callers)
+from launch_screen import LaunchScreen, window_icon
 from library import DEFAULT_SERIES
 from session import EmulatorSession, exit_message
 from viewport import WindowFrame, draw_fullscreen_icon, fit_rect, open_window, render_text, surface_point
@@ -55,17 +56,31 @@ def fold(text):
 
 
 class App:
-    def __init__(self, library, core_path=None, *, show_all=False, download_covers=False, check_updates=False):
+    def __init__(self, library, core_path=None, *, show_all=False, download_covers=False, check_updates=False,
+                 launch_screen=False):
         self.library, self.core_path = library, core_path
         pg.display.init()
         pg.font.init()
         covers.clear_caches()
         self.window = open_window('Retro Pocket', (W, H))
+        try:
+            self.window.set_icon(window_icon())
+        except pg.error:
+            pass  # No icons here (dummy video driver)
         self.window_frame = WindowFrame(self.window)
         self.screen = pg.Surface((W, H))
         self.presentation = self.window.get_surface()
         self.viewport = fit_rect((W, H), self.presentation.get_size())
         self.fonts = {n: pg.font.Font(None, n) for n in (20, 23, 29, 40)}
+        self.presented = None  # Last (pixels, window size) shown on screen
+        self.launch = None
+        if launch_screen:
+            # Shown at once, while the rest starts up; run() cross-fades it into the library.
+            build = updater.installation()
+            self.launch = LaunchScreen((W, H), build.version if build else None)
+            self.screen.blit(self.launch.render(self.fonts), (0, 0))
+            self.present()
+            pg.event.pump()  # Lets the window appear (macOS) before the library loads
         self.index = self.scroll = 0
         self.searching, self.query, self.session = False, '', None
         # Categories in catalogue order; the Pokémon catalogue loads first.
@@ -89,7 +104,6 @@ class App:
         self.status = ''
         self.last_log = None
         self.confirm_force = False
-        self.presented = None  # Last (pixels, window size) shown on screen
         self.listed_after_scan = not self.scanning
         if self.scanning:
             self.status = LOADING
@@ -339,6 +353,11 @@ class App:
         self.actions[name] = (r, callback)
 
     def draw(self):
+        self.compose()
+        self.present()
+
+    def compose(self):
+        """Draw the library on the logical screen."""
         self.screen.fill(BG)
         self.actions.clear()
         self.draw_library()
@@ -358,6 +377,9 @@ class App:
             self.action(label, (right - width, 576, width, 38), callback, primary=primary)
             right -= width + 8
         self.text(self.status, 28, 589, size=20, color=ACCENT, width=right - 28 - (4 if buttons else 0))
+
+    def present(self):
+        """Show the logical screen in the window, scaled to fit."""
         self.presentation = self.window.get_surface()
         self.viewport = fit_rect((W, H), self.presentation.get_size())
         # Drawing the logical screen is cheap; scaling and presenting it to a
@@ -747,9 +769,36 @@ class App:
             self.session = None
             self.confirm_force = False
 
+    def run_launch_screen(self, clock):
+        """Show the launch screen until it has cross-faded into the library; a key or click skips it."""
+        launch = self.launch
+        while launch is not None and self.running and not launch.done:
+            for event in pg.event.get():
+                if event.type in self._REPAINT_EVENTS:
+                    self.presented = None
+                if self.window_frame.handle(event):
+                    continue
+                if event.type in (pg.QUIT, pg.WINDOWCLOSE):
+                    self.running = False
+                elif event.type in (pg.KEYDOWN, pg.MOUSEBUTTONDOWN):
+                    launch.skip()  # Only skips: the library doesn't see this key or click.
+            self.update()
+            launch.step(busy=self.scanning)
+            frame = launch.render(self.fonts, self.status if self.scanning else '')
+            opacity = launch.opacity()
+            if opacity < 255:
+                self.compose()  # The library, about to take over
+                frame.set_alpha(opacity)
+            self.screen.blit(frame, (0, 0))
+            frame.set_alpha(None)
+            self.present()
+            clock.tick(60)
+        self.launch = None
+
     def run(self):
         clock = pg.time.Clock()
         try:
+            self.run_launch_screen(clock)
             idle = 0
             while self.running:
                 events = pg.event.get()
@@ -815,6 +864,8 @@ def main():
                         help="don't download box art; use your own pictures and generated covers")
     parser.add_argument('--no-update-check', action='store_true',
                         help="don't ask GitHub whether a newer version is out (also $RETRO_POCKET_NO_UPDATE_CHECK=1)")
+    parser.add_argument('--no-launch-screen', action='store_true',
+                        help='open straight on the library, without the launch screen')
     parser.add_argument('--update', action='store_true',
                         help='install the newest release now, without opening the library, and exit')
     parser.add_argument('--version', action='store_true', help='print the version and exit')
@@ -830,7 +881,7 @@ def main():
         if args.update:
             return update_now(library.root)
         App(library, args.core, show_all=args.all, download_covers=not args.no_cover_downloads,
-            check_updates=not args.no_update_check).run()
+            check_updates=not args.no_update_check, launch_screen=not args.no_launch_screen).run()
     except (OSError, ValueError, pg.error) as e:
         _report(f'Retro Pocket: {e}', windowless and not args.update)  # --update runs unattended
         return 1

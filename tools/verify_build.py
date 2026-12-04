@@ -140,11 +140,14 @@ def main(argv=None):
         pg.display.init()
         pg.font.init()
         try:
-            from viewport import open_window, render_text
+            from launch_screen import LaunchScreen, window_icon
+            from viewport import open_window
             window = open_window('Retro Pocket check', (320, 240))
+            window.set_icon(window_icon())
             surface = window.get_surface()
-            surface.fill('#121820')
-            surface.blit(render_text(pg.font.Font(None, 23), 'Retro Pocket', '#f2f6fc'), (10, 10))
+            frame = LaunchScreen(surface.get_size(), '0.0.0').render({n: pg.font.Font(None, n) for n in (20, 40)},
+                                                                     'Loading your games…')
+            surface.blit(frame, (0, 0))
             window.flip()
             size, driver = surface.get_size(), pg.display.get_driver()
             window.destroy()
