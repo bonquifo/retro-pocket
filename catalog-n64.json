@@ -65,6 +65,7 @@
     "title": "Pokémon Stadium",
     "platform": "N64",
     "year": 2000,
+    "players": 4,
     "variants": [
       {
         "label": "USA",
@@ -118,6 +119,7 @@
     "title": "Pokémon Puzzle League",
     "platform": "N64",
     "year": 2000,
+    "players": 2,
     "variants": [
       {
         "label": "USA",
@@ -146,6 +148,7 @@
     "title": "Pokémon Stadium 2",
     "platform": "N64",
     "year": 2001,
+    "players": 4,
     "variants": [
       {
         "label": "USA",

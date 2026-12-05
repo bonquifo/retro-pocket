@@ -25,6 +25,7 @@ elif compat.WINDOWS:
     _INSTALL_HINT = 'run setup.cmd'
 else:
     _INSTALLED_EXECUTABLES = (
+        compat.EMULATORS / 'azahar' / 'azahar.AppImage',  # setup.sh
         Path('/usr/bin/azahar'),
         Path('/usr/games/azahar'),
         Path('/usr/local/bin/azahar'),
@@ -69,27 +70,68 @@ def _control_settings():
     return {f'profiles\\1\\{name}': value for name, value in settings.items()}
 
 
-def _apply_controls(text):
-    """Set the first input profile in a Qt ini, leaving every other line alone."""
-    settings = _control_settings()
+def _set_section(text, header, settings, keep=None):
+    """Set ``settings`` in one section of a Qt ini, marked as chosen (not defaults), leaving every other line alone.
+
+    ``keep`` may add lines to the section's remaining ones.
+    """
     lines = text.splitlines()
     try:
-        start = lines.index('[Controls]') + 1
+        start = lines.index(f'[{header}]') + 1
     except ValueError:
         if lines and lines[-1]:
             lines.append('')
-        lines.append('[Controls]')
+        lines.append(f'[{header}]')
         start = len(lines)
     end = next((i for i in range(start, len(lines)) if lines[i].startswith('[')), len(lines))
     while end > start and not lines[end - 1].strip():
         end -= 1
     names = set(settings) | {f'{name}\\default' for name in settings}
     section = [line for line in lines[start:end] if line.partition('=')[0] not in names]
-    if not any(line.startswith('profiles\\size=') for line in section):
-        section.append('profiles\\size=1')
+    if keep is not None:
+        section = keep(section)
     for name, value in settings.items():
         section += [f'{name}="{value}"', f'{name}\\default=false']
     return '\n'.join(lines[:start] + section + lines[end:]) + '\n'
+
+
+def _apply_controls(text):
+    """Set the first input profile in a Qt ini, leaving every other line alone."""
+    def one_profile(section):
+        if not any(line.startswith('profiles\\size=') for line in section):
+            section.append('profiles\\size=1')
+        return section
+    return _set_section(text, 'Controls', _control_settings(), one_profile)
+
+
+ROOM_PORT = 24872  # Azahar's multiplayer rooms (UDP); lobby.TUNNEL_PORTS
+
+
+def multiplayer_settings(online):
+    """Azahar's Multiplayer dialogs, filled in from the lobby: the host's Host Room, a guest's Direct Connect."""
+    name = ' '.join(''.join(c for c in str(online.get('name', 'Player')) if c.isprintable() and c != '"').split())
+    name = name[:20] or 'Player'
+    return {
+        'nickname': name, 'room_nickname': name,
+        'ip': online.get('connect_address', '127.0.0.1'), 'port': str(online.get('tunnel_port', ROOM_PORT)),
+        'room_name': f'Retro Pocket: {name}'[:40], 'room_port': str(ROOM_PORT),
+        'host_type': '1',  # Unlisted: friends join with the address, not the public room list
+        'max_player': str(max(2, min(16, int(online.get('players', 2))))),
+    }
+
+
+def _apply_online(profile: Path, online) -> None:
+    ini = config_file(profile)
+    if ini.is_symlink():
+        raise ValueError('Azahar config must not be a symlink')
+    try:
+        text = ini.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        text = ''
+    ini.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=ini.parent, delete=False) as output:
+        output.write(_set_section(text, 'Multiplayer', multiplayer_settings(online)))
+    os.replace(output.name, ini)
 
 
 def _portable():
@@ -157,12 +199,13 @@ def _program_files(executable: Path):
     return sorted(found.items())
 
 
-def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
+def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
     """Launch an already verified local image and return the emulator process.
 
     The caller keeps the ROM available while it is running and reaps the
     child. Reuse the same save root and game ID to retain the profile (system
-    save data, extdata and settings) across launches.
+    save data, extdata and settings) across launches. ``online`` (from the
+    lobby) fills in Azahar's Host Room and Direct Connect dialogs.
     """
     if not isinstance(game_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', game_id):
         raise ValueError('Invalid Nintendo 3DS game ID')
@@ -186,6 +229,8 @@ def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
             raise ValueError('Azahar profile roots must not be symlinks')
         user.mkdir(mode=0o700, parents=True, exist_ok=True)
         _seed_controls(profile)
+        if online:
+            _apply_online(profile, online)
         return compat.popen([executable, rom], cwd=profile)
     if compat.WINDOWS:
         # Azahar for Windows has no option for its user folder: it uses a "user"
@@ -198,6 +243,8 @@ def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
         user.mkdir(mode=0o700, parents=True, exist_ok=True)
         compat.private_install(_program_files(executable), profile)
         _seed_controls(profile)
+        if online:
+            _apply_online(profile, online)
         return compat.popen([profile / executable.name, rom], cwd=profile)
 
     env = dict(os.environ)
@@ -210,4 +257,8 @@ def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
         raise ValueError('Azahar profile roots must not be symlinks')
     profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     _seed_controls(profile)
+    if online:
+        _apply_online(profile, online)
+    if executable.suffix == '.AppImage':
+        env = compat.appimage_env(env)
     return subprocess.Popen([executable, rom], cwd=profile, env=env)

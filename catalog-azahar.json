@@ -4,6 +4,7 @@
     "title": "Pokémon X",
     "platform": "3DS",
     "year": 2013,
+    "players": 2,
     "variants": [
       {
         "label": "USA (decrypted dump)",
@@ -17,6 +18,7 @@
     "title": "Pokémon Y",
     "platform": "3DS",
     "year": 2013,
+    "players": 2,
     "variants": [
       {
         "label": "USA (decrypted dump)",
@@ -30,6 +32,7 @@
     "title": "Pokémon Alpha Sapphire",
     "platform": "3DS",
     "year": 2014,
+    "players": 2,
     "variants": [
       {
         "label": "USA (Rev 2) (decrypted dump)",
@@ -43,6 +46,7 @@
     "title": "Pokémon Omega Ruby",
     "platform": "3DS",
     "year": 2014,
+    "players": 2,
     "variants": [
       {
         "label": "USA (Rev 2) (decrypted dump)",
@@ -56,6 +60,7 @@
     "title": "Pokémon Moon",
     "platform": "3DS",
     "year": 2016,
+    "players": 2,
     "variants": [
       {
         "label": "USA (decrypted dump)",
@@ -69,6 +74,7 @@
     "title": "Pokémon Sun",
     "platform": "3DS",
     "year": 2016,
+    "players": 2,
     "variants": [
       {
         "label": "USA (decrypted dump)",
@@ -82,6 +88,7 @@
     "title": "Pokémon Ultra Moon",
     "platform": "3DS",
     "year": 2017,
+    "players": 2,
     "variants": [
       {
         "label": "USA (decrypted dump)",

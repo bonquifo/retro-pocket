@@ -301,3 +301,22 @@ class AzaharControlsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 azahar_backend._seed_controls(profile)
             self.assertFalse((profile / 'elsewhere').exists())
+
+    def test_online_play_fills_in_the_multiplayer_dialogs(self):
+        import azahar_backend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            ini = azahar_backend.config_file(profile)
+            ini.parent.mkdir(parents=True)
+            # As Azahar writes it after a first run: defaults marked as such.
+            ini.write_text('[Multiplayer]\nnickname=\nnickname\\default=true\nport=24872\nport\\default=true\n'
+                           '\n[UI]\nkeep=1\n')
+            azahar_backend._apply_online(profile, {'name': 'Ann "A" Lee', 'tunnel_port': 50123,
+                                                   'connect_address': '127.0.0.1', 'players': 3})
+            text = ini.read_text()
+            for line in ('nickname="Ann A Lee"', 'nickname\\default=false', 'port="50123"', 'port\\default=false',
+                         'ip="127.0.0.1"', 'room_port="24872"', 'host_type="1"', 'max_player="3"'):
+                self.assertIn(line, text.splitlines())
+            self.assertNotIn('nickname\\default=true', text)
+            self.assertTrue(text.endswith('[UI]\nkeep=1\n'))

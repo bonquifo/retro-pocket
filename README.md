@@ -2,7 +2,7 @@
 
 [![Build and verify](https://github.com/bonquifo/retro-pocket/actions/workflows/build.yml/badge.svg)](https://github.com/bonquifo/retro-pocket/actions/workflows/build.yml)
 
-A game library and player for Pokémon and Mario games, for Linux, Windows and macOS (Apple Silicon and Intel).
+A game library and player for Pokémon, Mario, Kirby, Smash Bros. and Zelda games, for Linux, Windows and macOS (Apple Silicon and Intel), with online play between all of them (see Online play).
 
 ## Downloads
 
@@ -11,7 +11,7 @@ Download the latest version from the [Releases page](https://github.com/bonquifo
 | Version | File | To start |
 | --- | --- | --- |
 | Windows (64-bit) | `Retro-Pocket-Windows.zip` | Unzip anywhere and double-click **Retro Pocket.cmd**. Everything is included: Python and the emulators. Put dumps in its `roms` folder |
-| Linux (x86_64) | `Retro-Pocket-Linux.tar.gz` | Unpack, install the emulators from your distribution (see Run on Ubuntu), run `./setup.sh`, then `./RetroPocket.sh` |
+| Linux (x86_64) | `Retro-Pocket-Linux.tar.gz` | Unpack, run `./setup.sh` (it downloads the emulators that run on any distribution; see Run on Ubuntu for the rest), then `./RetroPocket.sh` |
 | macOS, Apple Silicon | `Retro-Pocket-macOS-Apple-Silicon.zip` | See Run on macOS |
 | macOS, Intel | `Retro-Pocket-macOS-Intel.zip` | See Run on macOS |
 
@@ -19,10 +19,10 @@ No version includes or downloads games. To build them yourself, run `tools/build
 
 Retro Pocket starts with a short launch screen while it finds your games. Its logo, a handheld in a pocket, is also the window icon and the Mac apps' icon (`logo.py` holds the pixel art; `tools/app_icon.py` makes the `.icns`). Press any key or click to skip it, or start with `--no-launch-screen` to go straight to the library.
 
-The catalogue opens on **your games**: everything found in your ROM folder, shown as a grid of covers grouped by system (Game Boy, Game Boy Color, Game Boy Advance, Pokémon mini, DS, 3DS, Nintendo 64, GameCube). Click **Full catalogue** or press C to also see every catalogued release, including ones you don't have yet (marked *Not owned*) and ones that can't be played here (*Not playable*). Start with `--all` to open on the full catalogue.
+The catalogue opens on **your games**: everything found in your ROM folder, shown as a grid of covers grouped by system (NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, Pokémon mini, DS, 3DS, Nintendo 64, GameCube, Wii, Wii U, Switch). Click **Full catalogue** or press C to also see every catalogued release, including ones you don't have yet (marked *Not owned*) and ones that can't be played here (*Not playable*). Start with `--all` to open on the full catalogue.
 
 - **Browse:** arrow keys move around the grid; the mouse wheel scrolls; click a cover to select it. Enter (or **Play**) starts the selected game in a separate window.
-- **Series:** the **Pokémon** and **Mario** tabs (with how many games each shows) split the collection; click one or press Tab (Shift+Tab goes back). A catalogue entry's optional `series` field picks its tab; entries without one are Pokémon.
+- **Series:** the **Pokémon**, **Mario**, **Kirby**, **Smash Bros.** and **Zelda** tabs (with how many games each shows) split the collection; click one or press Tab (Shift+Tab goes back). A catalogue entry's optional `series` field picks its tab; entries without one are Pokémon.
 - **Search:** click the search field or press `/` to search the current tab by title, platform or release year (a year needs at least three digits, such as `199` or `2013`). Enter or a click elsewhere finishes typing and keeps the filter; the field shows how many games match. Esc or the × button clears it. A search stays active when you switch tabs or views.
 
 ### Covers
@@ -47,23 +47,26 @@ The simplest way is the `Retro-Pocket-Windows.zip` download (see Downloads): not
 
    | Systems | Emulator |
    | --- | --- |
-   | Game Boy, Game Boy Color, Game Boy Advance | mGBA libretro core (`emulators\mgba\mgba_libretro.dll`), played in Retro Pocket's own window |
-   | Nintendo DS | DeSmuME 0.9.13 |
-   | Nintendo 64 | Mupen64Plus 2.6.0 |
+   | Game Boy, Game Boy Color, Game Boy Advance | mGBA libretro core, played in Retro Pocket's own window (Gambatte and gpSP for link cable play) |
+   | NES, Super NES | Mesen and Snes9x libretro cores, in Retro Pocket's own window |
+   | Nintendo DS | melonDS 1.1 (DeSmuME 0.9.13 when melonDS is missing) |
+   | Nintendo 64 | Mupen64Plus 2.6.0; online, the ParaLLEl N64 libretro core in Retro Pocket's own window |
    | Nintendo 3DS | Azahar 2127.0.1 |
+   | GameCube, Wii | Dolphin 2609b |
+   | Wii U | Cemu 2.6 |
 
-   Each archive is an official release, checked against a pinned size and SHA-256 before it is unpacked. The mGBA core has no pinned release: it comes from the libretro buildbot's current Windows build, is checked to be a 64-bit Windows DLL, and its SHA-256 is printed. Nothing else is downloaded: no ROMs, BIOS or firmware files, or console keys. Run `setup.cmd` again to repair the installation; `setup.cmd --force` downloads everything again, and `setup.cmd --mgba-core C:\path\mgba_libretro.dll` uses a core you already have.
+   Each archive is an official release, checked against a pinned size and SHA-256 before it is unpacked. The libretro cores have no pinned releases: they come from the libretro buildbot's current Windows builds, are checked to be 64-bit Windows DLLs, and their SHA-256 is printed. Nothing else is downloaded: no ROMs, BIOS or firmware files, or console keys. Run `setup.cmd` again to repair the installation; `setup.cmd --force` downloads everything again, and `setup.cmd --mgba-core C:\path\mgba_libretro.dll` uses a core you already have.
 3. Put your dumps in `roms\` (see Playing) and start **`RetroPocket.cmd`**. It opens the library without a console window. To see diagnostics, run `.venv\Scripts\python app.py` from a terminal instead. The same options work with both, for example `RetroPocket.cmd --all`.
 
 Library data, saves and logs are stored in `%LOCALAPPDATA%\RetroPocket`; `--data-dir` overrides the location (choose one outside `%TEMP%`: Windows DeSmuME ignores its settings folder when it runs from there). When started from `RetroPocket.cmd`, the library's own messages go to `logs\retro-pocket.log` there.
 
-Besides `emulators\`, each emulator is found in its usual folder under Program Files. Otherwise, set `RETRO_POCKET_CORE` (the mGBA `.dll`), `RETRO_POCKET_DESMUME`, `RETRO_POCKET_MUPEN64PLUS`, `RETRO_POCKET_AZAHAR`, `RETRO_POCKET_DOLPHIN` or `RETRO_POCKET_POKEMINI` to the absolute path of a trusted `.exe`. PATH is never searched.
+Besides `emulators\`, each emulator is found in its usual folder under Program Files. Otherwise, set `RETRO_POCKET_CORE` (the mGBA `.dll`), `RETRO_POCKET_MELONDS`, `RETRO_POCKET_DESMUME`, `RETRO_POCKET_MUPEN64PLUS`, `RETRO_POCKET_AZAHAR`, `RETRO_POCKET_DOLPHIN`, `RETRO_POCKET_CEMU`, `RETRO_POCKET_SWITCH` or `RETRO_POCKET_POKEMINI` to the absolute path of a trusted `.exe`. PATH is never searched.
 
-GameCube, Wii and Pokémon mini emulators are not installed by `setup.cmd`. For GameCube and Wii, extract the Windows build of Dolphin from <https://dolphin-emu.org/download/> so that `emulators\dolphin\Dolphin.exe` exists. For Pokémon mini, put PokeMini's Windows build in `emulators\pokemini\PokeMini.exe`.
+Switch and Pokémon mini emulators are not installed by `setup.cmd`. For Switch games, install Ryujinx (or Eden, Citron or Sudachi) yourself, with the keys and firmware from your own console; Retro Pocket finds it in `emulators\`, Program Files or Ryujinx's usual folder, and says what is missing before it starts a game. For Pokémon mini, put PokeMini's Windows build in `emulators\pokemini\PokeMini.exe`.
 
 Some things work differently on Windows:
 
-- **A copy of the emulator for each game.** Windows DeSmuME and Azahar keep their settings next to their program, and they have no option to keep them elsewhere. Each DS and 3DS game therefore runs its own copy of the emulator, placed in its save folder and made of hard links, so it takes no disk space. A real copy is made only when the data folder is on a different drive from `emulators\`. That is what keeps each game's settings and saves separate, as on Linux. After you update an emulator, each game's copy is refreshed the next time it starts.
+- **A copy of the emulator for each game.** melonDS, DeSmuME, Azahar and Cemu keep their settings next to their program, and they have no option to keep them elsewhere. Each DS, 3DS and Wii U game therefore runs its own copy of the emulator, placed in its save folder and made of hard links, so it takes no disk space. A real copy is made only when the data folder is on a different drive from `emulators\`. That is what keeps each game's settings and saves separate. After you update an emulator, each game's copy is refreshed the next time it starts.
 - **Display scaling.** Retro Pocket's windows draw at the display's full resolution under Windows display scaling (125%, 150% and so on). To have Windows stretch them instead, set `SDL_WINDOWS_DPI_AWARENESS=unaware`.
 - **Force close** ends the game's whole process tree: the worker, Retro Pocket's GB/GBA player, and the emulator.
 
@@ -80,61 +83,56 @@ Each app is self-contained: Python, pygame-ce and the emulators for that kind of
 
 | Systems | Emulator in the app |
 | --- | --- |
-| Game Boy, Game Boy Color, Game Boy Advance | mGBA libretro core, built for that Mac, played in Retro Pocket's own window |
+| Game Boy, Game Boy Color, Game Boy Advance | mGBA libretro core, built for that Mac, played in Retro Pocket's own window (Gambatte and gpSP for link cable play) |
+| NES, Super NES | Mesen and Snes9x libretro cores, built for that Mac, in Retro Pocket's own window |
 | Nintendo DS | melonDS 1.1 (universal) |
-| Nintendo 64 | ares v148 (universal; macOS 11 or later) |
+| Nintendo 64 | ares v148 (universal; macOS 11 or later); online, the ParaLLEl N64 libretro core in Retro Pocket's own window |
 | Nintendo 3DS | Azahar 2127.0.1, built for that Mac (macOS 13.4 or later) |
+| GameCube, Wii | Dolphin 2609b (universal) |
+| Wii U | Cemu 2.6 (Intel; Apple Silicon Macs run it with Rosetta) |
 
-1. Build the apps on any computer with this folder and Python 3.11 or newer: `python tools/build_macos.py` (on Windows, `.venv\Scripts\python tools\build_macos.py`). This writes `dist/Retro-Pocket-macOS-Apple-Silicon.zip` and `dist/Retro-Pocket-macOS-Intel.zip`, about 230 MB each, and checks every program inside them. The archives are pinned by size and SHA-256 like the Windows ones; the mGBA core is the libretro buildbot's current build. `--arch arm64` or `--arch x86_64` builds just one.
+1. Build the apps on any computer with this folder and Python 3.11 or newer: `python tools/build_macos.py` (on Windows, `.venv\Scripts\python tools\build_macos.py`). This writes `dist/Retro-Pocket-macOS-Apple-Silicon.zip` and `dist/Retro-Pocket-macOS-Intel.zip` and checks every program inside them. The archives are pinned by size and SHA-256 like the Windows ones; the libretro cores are the buildbot's current builds. `--arch arm64` or `--arch x86_64` builds just one.
 2. Copy the zip to the Mac, double-click it, and move the app to Applications.
 3. The apps aren't signed with an Apple developer ID, so macOS blocks the first start. Open the app once, then go to System Settings → Privacy & Security and choose **Open Anyway** (on macOS 14 and earlier, Control-click the app and choose Open). After that it starts normally. The app then lifts macOS's download quarantine from the emulators inside it, so they don't each ask too.
 4. Put your dumps in **`~/Retro Pocket/roms`** (in your home folder; the app creates it). Library data, saves and logs are in `~/Library/Application Support/RetroPocket`, and the library's messages go to `logs/retro-pocket.log` there.
 
-To run from this folder instead (for development), double-click **`setup.command`**. It downloads a pinned Python for this Mac into `.python`, creates `.venv`, installs pygame-ce and puts the emulators in `emulators/`. Then double-click **`RetroPocket.command`**, which runs the library from Terminal with its messages shown; dumps go in `roms/` as on the other systems. As on Windows, `RETRO_POCKET_CORE`, `RETRO_POCKET_MELONDS`, `RETRO_POCKET_ARES`, `RETRO_POCKET_AZAHAR`, `RETRO_POCKET_DOLPHIN` and `RETRO_POCKET_POKEMINI` can name an emulator elsewhere (an `.app` or the program inside it). Without them, `emulators/` and `/Applications` are searched.
+To run from this folder instead (for development), double-click **`setup.command`**. It downloads a pinned Python for this Mac into `.python`, creates `.venv`, installs pygame-ce and puts the emulators in `emulators/`. Then double-click **`RetroPocket.command`**, which runs the library from Terminal with its messages shown; dumps go in `roms/` as on the other systems. As on Windows, `RETRO_POCKET_CORE`, `RETRO_POCKET_MELONDS`, `RETRO_POCKET_ARES`, `RETRO_POCKET_AZAHAR`, `RETRO_POCKET_DOLPHIN`, `RETRO_POCKET_CEMU`, `RETRO_POCKET_SWITCH` and `RETRO_POCKET_POKEMINI` can name an emulator elsewhere (an `.app` or the program inside it). Without them, `emulators/` and `/Applications` are searched.
 
-GameCube, Wii and Pokémon mini emulators are not included. Dolphin is found as `Dolphin.app` in `/Applications`. PokeMini has no macOS release; a build of your own is found in `emulators/pokemini/` or Homebrew's `bin` folder.
+Switch and Pokémon mini emulators are not included. A Switch emulator you installed yourself (Ryujinx, Eden, Citron or Sudachi, with your own console's keys and firmware) is found in `/Applications`. PokeMini has no macOS release; a build of your own is found in `emulators/pokemini/` or Homebrew's `bin` folder.
 
 Some things work differently on macOS:
 
-- **Nintendo DS runs in melonDS**, not DeSmuME, because DeSmuME's macOS app can't be started on a game and supervised. Retro Pocket gives melonDS the same keys (melonDS has no keyboard layout of its own). Each game runs its own linked copy of melonDS with its settings in `saves/<game>/melonds/portable/`; Config → Input changes apply to that game. Saves are melonDS `.sav` files next to the game in `saves/<game>/`, not DeSmuME `.dsv` files; converting between them isn't covered here. View → Screen size changes the window size.
-- **Nintendo 64 runs in ares**: Mupen64Plus has no macOS build that works without Homebrew. The keys are the same as on the other systems, Esc quits as with Mupen64Plus, and each game has its own ares settings (`saves/<game>/ares/settings.bml`). ares doesn't set up a gamepad automatically: assign one under Settings → Input, and it is kept for that game. Its saves are ares's own files next to the game.
+- **Nintendo 64 runs in ares** when you play alone: Mupen64Plus has no macOS build that works without Homebrew. The keys are the same as on the other systems, Esc quits as with Mupen64Plus, and each game has its own ares settings (`saves/<game>/ares/settings.bml`). ares doesn't set up a gamepad automatically: assign one under Settings → Input, and it is kept for that game. Its saves are ares's own files next to the game.
 - **Nintendo 3DS**: each game's Azahar data is in `saves/<game>/azahar/<game>/user/`, as on Windows.
 - **Full screen** uses macOS's own full screen: Control-Command-F or the full-screen button (F11 shows the desktop on a Mac).
-- **Leaving a game**: Esc in Game Boy, Game Boy Advance and N64 games; Command-Q in melonDS and Azahar (Azahar asks to confirm).
+- **Leaving a game**: Esc in the games in Retro Pocket's own window and in N64 games; Command-Q in melonDS, Azahar, Dolphin and Cemu (Azahar asks to confirm).
 
 ## Run on Ubuntu
 
 Open a terminal inside a graphical desktop session:
 
 ```sh
-sudo apt install libretro-mgba desmume python3-venv
+sudo apt install python3-venv libopengl0
 cd /home/bonquifo/projects/retro-pocket
-./setup.sh          # creates .venv with pygame-ce and names any missing emulator packages
+./setup.sh          # creates .venv with pygame-ce, downloads emulators and names any missing packages
 ./RetroPocket.sh    # or: .venv/bin/python app.py
 ```
 
-If mGBA is installed in a nonstandard location, pass `--core /path/to/mgba_libretro.so` (trusted local core only). Library data and per-game cartridge saves are stored under your XDG data directory by default; `--data-dir` overrides the location.
+`setup.sh` puts the emulators that run on any distribution into `emulators/`, pinned and checked as on Windows: the libretro cores (mGBA, Gambatte, gpSP, Mesen, Snes9x, ParaLLEl N64) and the official AppImages of melonDS 1.1, Azahar 2127.0.1 and Cemu 2.6. Azahar needs `libopengl0`. The AppImages start faster with FUSE 2 installed (`libfuse2t64` on Ubuntu 24.04, `libfuse2` before); without it they unpack themselves to a temporary folder each time. Library data and per-game cartridge saves are stored under your XDG data directory by default; `--data-dir` overrides the location. `--core /path/to/mgba_libretro.so` uses a trusted mGBA core of your own.
 
-For Nintendo 64 and GameCube support, install the additional Ubuntu packages:
+For GameCube and Wii, and to play Nintendo 64 games alone in Mupen64Plus (without it they use Retro Pocket's own window), install the distribution's packages:
 
 ```sh
 sudo apt install mupen64plus-ui-console mupen64plus-video-glide64mk2 dolphin-emu
 ```
 
-For Nintendo 3DS support, install Azahar's OpenGL dependency and the official Linux AppImage from <https://github.com/azahar-emu/azahar/releases> (check the published SHA-256), saved as `~/Applications/azahar.AppImage`:
-
-```sh
-sudo apt install libopengl0
-chmod +x ~/Applications/azahar.AppImage
-```
-
-Retro Pocket also finds `azahar` in `/usr/bin`, `/usr/games`, `/usr/local/bin` or `~/.local/bin`, or you can set `RETRO_POCKET_AZAHAR` to the absolute path of a trusted Azahar executable. Retro Pocket does not download Azahar, firmware or keys for you.
+Retro Pocket also finds `azahar` in `/usr/bin`, `/usr/games`, `/usr/local/bin` or `~/.local/bin`, or you can set `RETRO_POCKET_AZAHAR` (likewise `RETRO_POCKET_MELONDS`, `RETRO_POCKET_CEMU`, `RETRO_POCKET_DESMUME`, `RETRO_POCKET_SWITCH`) to the absolute path of a trusted executable. DeSmuME (`desmume`) is used for DS games only when melonDS is missing. Switch games need an emulator you installed yourself (Ryujinx, Eden, Citron or Sudachi as `~/Applications/<Name>.AppImage`) with your own console's keys and firmware. Retro Pocket never downloads firmware or keys.
 
 For Pokémon mini, install the native SDL2 build of [PokeMini](https://github.com/gameblabla/pokemini/tree/6ce9b614bd99c69311f12fa831fc2ad380b4a19f). With `build-essential`, `libsdl2-dev`, and `zlib1g-dev` installed, build from that checkout with `make -C platform/sdl2`, then set `RETRO_POCKET_POKEMINI` to the absolute path to `platform/sdl2/PokeMini` before launching Retro Pocket. The app does not install emulator binaries, system firmware or keys on your behalf.
 
 ## Playing
 
-Put your own raw dumps (`.gb`, `.gbc`, `.gba`, `.nds`, `.z64`, `.min`, uncompressed GameCube `.iso`, or decrypted Nintendo 3DS `.3ds`) anywhere under the `roms/` folder next to `app.py`. Subfolders such as `roms/Pokemon/` are fine. To use another folder, pass `--roms-dir /path/to/roms` or set `RETRO_POCKET_ROMS`. When the app opens, it checks that folder in the background and matches each file to a game by its exact size and hash, so file names don't matter. Matched games show **Ready to play**. Select one and choose **Play**; nothing is copied into the data directory.
+Put your own dumps (`.nes`, `.sfc` or `.smc`, `.gb`, `.gbc`, `.gba`, `.nds`, `.z64`, `.min`, GameCube and Wii `.iso` or `.rvz`, decrypted Nintendo 3DS `.3ds` or `.cci`, Wii U `.wua`, Switch `.nsp` or `.xci`) anywhere under the `roms/` folder next to `app.py`. Subfolders such as `roms/Pokemon/` are fine. To use another folder, pass `--roms-dir /path/to/roms` or set `RETRO_POCKET_ROMS`. When the app opens, it checks that folder in the background and matches each file to a game by its exact size and hash, so file names don't matter. Matched games show **Ready to play**. Select one and choose **Play**; nothing is copied into the data directory.
 
 The first check reads every candidate file once, which takes a few minutes for large 3DS images. The results are cached in `rom-index.json` in the data directory, and later starts only re-read files that have changed. Every launch still re-checks the game's bytes before the emulator starts.
 
@@ -142,61 +140,90 @@ The ROM folder is the only way to add a game; to play a dump stored somewhere el
 
 ## Controls
 
-Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS, Nintendo 3DS and Nintendo 64 games all use the same keys:
+NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS, Nintendo 3DS, Nintendo 64 and Wii U games all use the same keys, so no game needs a controller:
 
 | Button | Key | Notes |
 | --- | --- | --- |
-| D-pad | Arrow keys | On 3DS and N64 the arrows drive the analog stick (the 3DS circle pad, which every 3DS Pokémon game walks with; Sun and Moon ignore the D-pad). The 3DS and N64 D-pad is on T / F / G / H |
+| D-pad | Arrow keys | On 3DS, N64 and Wii U the arrows drive the (left) analog stick (the 3DS circle pad, which every 3DS Pokémon game walks with; Sun and Moon ignore the D-pad). Their D-pad is on T / F / G / H |
 | A / B | X / Z | |
-| X / Y (DS, 3DS) | S / A | |
+| X / Y (SNES, DS, 3DS, Wii U) | S / A | |
 | Z trigger (N64) | A | The N64 has no Y button, so Z takes its key: hold it with the left hand while pressing A or B |
-| L / R (GBA, DS, 3DS, N64) | Q / W | |
-| ZL / ZR (3DS) | 1 / 2 | 3DS C-stick and N64 C buttons: I / J / K / L |
-| Start / Select | Enter / Right Shift | Azahar can't tell the Shift keys apart, so either Shift works as Select on 3DS. The N64 has no Select |
-| Touchscreen (DS, 3DS) | Mouse on the lower screen | |
-| Leave the game | Esc | N64, and DS on Linux: Esc quits the emulator. DS on Windows: close DeSmuME's window. DS on macOS: Command-Q. 3DS: close the window or press Ctrl+Q (Command-Q on a Mac), then choose Yes when Azahar asks to exit |
+| L / R (GBA, SNES, DS, 3DS, N64, Wii U) | Q / W | |
+| ZL / ZR (3DS, Wii U) | 1 / 2 | 3DS C-stick, N64 C buttons and the Wii U right stick: I / J / K / L |
+| Start / Select | Enter / Right Shift | Azahar can't tell the Shift keys apart, so either Shift works as Select on 3DS. The N64 has no Select. On the Wii U they are + and − |
+| Touchscreen (DS, 3DS, Wii U GamePad) | Mouse on the lower screen | Wii U: on the GamePad screen, which Ctrl+Tab shows in Cemu's window |
+| Leave the game | Esc | Esc leaves games in Retro Pocket's own window and N64 games in Mupen64Plus or ares. Other emulators: close the emulator's window (Azahar asks to confirm) |
 
-The integrated Game Boy player also has clickable on-screen buttons, and the middle and right mouse buttons press A and B.
+Retro Pocket's own window (NES, Super NES, Game Boy, Game Boy Advance, and N64 online) also has clickable on-screen buttons for each console, and the middle and right mouse buttons press A and B. There, the N64 stick moves part-way while D is held, so Mario can walk as well as run. The help line under the game lists its keys.
 
-- **Nintendo DS on Windows:** DeSmuME's own default keys are exactly the layout above, so nothing is changed. Each DS game has its own DeSmuME settings (`saves\<game>\desmume\desmume.ini`), so changes under Config → Control Config apply to that game. The window starts at 2× (View → Window Size changes it), and DeSmuME is resizable.
-- **Nintendo DS on Linux:** Ubuntu's `desmume-cli` 0.9.13 scrambles its own keyboard table and ignores its config file. Down closes the lid, Enter presses Up, and B, Start, L, Y, Left and Down can't be pressed. Retro Pocket works around this by preloading a small input shim (`ds_input_shim.c`) that turns the keys above into the gamepad events DeSmuME handles correctly. Other keys, such as Esc and the F1–F10 save-state keys, pass through unchanged. The shim is compiled once with `/usr/bin/cc` (install `build-essential`) and cached under `saves/.ds-input/`. Without a compiler, the launch log shows a warning and a gamepad still works.
+- **Nintendo DS** runs in melonDS on every system. melonDS has no keyboard layout of its own, so Retro Pocket gives it the keys above. Each game runs its own linked copy of melonDS with its settings in `saves/<game>/melonds/portable/`, so changes under Config → Input apply to that game; View → Screen size changes the window size. On Windows and Linux, DeSmuME is used only when melonDS is missing (DeSmuME's own default keys are the layout above on Windows; on Linux a small input shim, `ds_input_shim.c`, fixes Ubuntu `desmume-cli`'s scrambled keyboard table and is compiled once with `/usr/bin/cc`).
 - **Nintendo 3DS:** the first time a game launches, Retro Pocket writes these keys into that game's Azahar profile. Changes you make later in Azahar under Emulation → Configure → Controls are kept. Each 3DS game keeps its own Azahar profile (settings, save data and extra data) under `saves/<game>/azahar/` in the data directory; on Windows the profile's data is in `saves\<game>\azahar\<game>\user\`. Only decrypted `.3ds` dumps whose exact bytes are listed in `catalog-azahar.json` are accepted; encrypted dumps and `.cia` packages are not supported.
-- **Nintendo 64:** Retro Pocket passes these keys to Mupen64Plus every time a game starts. The console build has no controls screen, so there are no in-emulator changes to keep. It also turns off Mupen's Fast Forward (F) and Gameshark (G) hotkeys, which would otherwise fire with the D-pad. When a gamepad is connected (on Windows, any controller the Windows joystick API sees; on Linux, a `/dev/input/by-id/*-event-joystick` device), player 1 uses Mupen's automatic gamepad setup instead. A keyboard can't tilt the stick part-way, so Mario always runs rather than walks.
-- **Other systems:** PokeMini and Dolphin keep their own controller mappings. PokeMini maps A to X. On Linux, Dolphin prefers its X11 frontend when available. Game-specific motion, microphone, Transfer Pak, GameCube–GBA link, and online features are not verified.
+- **Nintendo 64:** Retro Pocket passes these keys to Mupen64Plus every time a game starts. The console build has no controls screen, so there are no in-emulator changes to keep. It also turns off Mupen's Fast Forward (F) and Gameshark (G) hotkeys, which would otherwise fire with the D-pad. When a gamepad is connected (on Windows, any controller the Windows joystick API sees; on Linux, a `/dev/input/by-id/*-event-joystick` device), player 1 uses Mupen's automatic gamepad setup instead. In Mupen64Plus a keyboard can't tilt the stick part-way, so Mario always runs rather than walks (online, in Retro Pocket's own window, D makes him walk).
+- **GameCube and Wii:** Dolphin's own keyboard layout for the GameCube pad. Wii games get a Wii Remote held upright and pointed with the mouse: X / Z are A / B (mouse buttons press them too, and one shakes the remote), 1 / 2 are 1 / 2, Q / E are − / +, Enter is Home and the arrows are its D-pad. Super Smash Bros. Brawl plays with the GameCube pad instead. Changes under Controllers in Dolphin are kept for that game.
+- **Wii U:** each game's own Cemu has the GamePad on the keyboard as in the table above (`saves/<game>/cemu/portable/controllerProfiles/controller0.xml`), and Cemu's first-run wizard is skipped. Wii U games must be `.wua` archives (game and update in one file), which need no console keys.
+- **Switch:** the emulator you installed keeps its own controls.
+- **Other systems:** PokeMini keeps its own controller mappings and maps A to X. Game-specific motion, microphone, Transfer Pak and GameCube–GBA link features are not verified.
 
 ## Window size and audio
 
-The catalogue and Retro Pocket's mGBA window can be moved, resized and made full screen, with or without a desktop window manager (on a bare X server or over VNC, too):
+The catalogue and Retro Pocket's own game window can be moved, resized and made full screen, with or without a desktop window manager (on a bare X server or over VNC, too):
 
 - **Move:** drag the top bar (the header around the title, or the game's title bar).
 - **Resize:** drag any edge, or the grip in the bottom-right corner. Your desktop's own window borders and maximize button work as well.
 - **Full screen:** F11, the full-screen button (top right) or a double-click on the top bar. The same again returns to the previous size and position.
 
-The catalogue scales its layout to fit, and the handheld player fits the game image without stretching it. Mouse buttons stay aligned with the displayed controls. The mGBA player continues without sound when it can't initialize an audio device.
+The catalogue scales its layout to fit, and the handheld player fits the game image without stretching it. Mouse buttons stay aligned with the displayed controls. The player continues without sound when it can't initialize an audio device.
 
-External emulators, including Azahar, manage their own windows and audio. Ubuntu's `desmume-cli` uses a fixed window size chosen at launch; it does not implement live resize. The Windows DeSmuME window can be resized. Native PokeMini allows resizing but can stretch the game in a non-proportional window. The Retro Pocket window scaling does not change either emulator's behavior.
+External emulators (melonDS, Azahar, Dolphin, Cemu, Mupen64Plus, ares) manage their own windows and audio. Ubuntu's `desmume-cli` uses a fixed window size chosen at launch. Native PokeMini allows resizing but can stretch the game in a non-proportional window.
 
 ## Saves
 
 Use the game's own save menu. Every save is kept per game under `saves/<game>/` in the data directory, so it doesn't depend on where the ROM came from (the ROM folder or a copy kept in the data directory):
 
-- **Game Boy, Game Boy Color, Game Boy Advance:** `cartridge.sav`, including the clock for Gold, Silver, Crystal, Ruby, Sapphire and Emerald. The player writes it every 10 seconds, when you leave the game, and when the system asks it to quit (logout or shutdown).
-- **Nintendo DS:** `desmume/<game>.dsv`. DeSmuME writes it as soon as the game saves.
+- **NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance:** `cartridge.sav`, including the clock for Gold, Silver, Crystal, Ruby, Sapphire and Emerald. The player writes it every 10 seconds, when you leave the game, and when the system asks it to quit (logout or shutdown). The link cable cores (Gambatte, gpSP) read and write the same file, clock included.
+- **Nintendo DS:** `<game>.sav`, written by melonDS as soon as the game saves. A game first played in DeSmuME (`desmume/<game>.dsv`) keeps its progress: melonDS starts from that save the first time.
 - **Nintendo 3DS:** inside the game's Azahar profile. Azahar writes it as soon as the game saves.
-- **Nintendo 64:** Mupen64Plus's own save file (for Super Mario 64, an `.eep` EEPROM file) beside `mupen64plus.cfg`.
+- **Nintendo 64:** Mupen64Plus's own save file (for Super Mario 64, an `.eep` EEPROM file) beside `mupen64plus.cfg`; ares's own files on macOS. Online games keep every kind of N64 save in `cartridge.sav`; on Windows and Linux, a newer Mupen64Plus save is carried into it before an online game and its progress back into the Mupen64Plus files afterwards.
+- **GameCube, Wii, Wii U:** inside the game's own Dolphin or Cemu folder (`saves/<game>/`).
 
 Save states (the emulators' own snapshot features) are not managed by Retro Pocket.
 
 ### Moving saves between Linux, Windows and macOS
 
-Linux and Windows use the same emulators, so their save files have the same formats. Copy them from `~/.local/share/retro-pocket/saves/` on Linux to `%LOCALAPPDATA%\RetroPocket\saves\` on Windows (or back), with the game closed. On macOS (`~/Library/Application Support/RetroPocket/saves/`) the Game Boy, Game Boy Advance and 3DS saves are the same files; DS and N64 saves come from different emulators there (see Run on macOS).
+Copy save files between `~/.local/share/retro-pocket/saves/` on Linux, `%LOCALAPPDATA%\RetroPocket\saves\` on Windows and `~/Library/Application Support/RetroPocket/saves/` on macOS, with the game closed. Most use the same emulators, and the same formats, everywhere; N64 saves on macOS come from ares instead.
 
-- Game Boy, Game Boy Color, Game Boy Advance: `<game>/cartridge.sav`.
-- Nintendo DS: `<game>/desmume/<game>.dsv`.
-- Nintendo 64: the `.eep` (or `.sra`, `.fla`, `.mpk`) file in `<game>/`.
+- NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance: `<game>/cartridge.sav`.
+- Nintendo DS: `<game>/<game>.sav`.
+- Nintendo 64: the `.eep` (or `.sra`, `.fla`, `.mpk`) file in `<game>/` (Windows and Linux), and `cartridge.sav` for online games.
 - Nintendo 3DS: the Azahar data folders. Linux keeps them in `<game>/azahar/<game>/data/azahar-emu/`, Windows and macOS in `<game>/azahar/<game>/user/`. Copy the `sdmc` and `nand` folders between them.
 
 Emulators run in separate processes, so an emulator crash does not close the library. Close an emulator normally to let it finish saving; closing the library does not force the game to quit. If an emulator freezes, use **Force close** and confirm the warning about unsaved progress. If a game fails to launch or crashes, use **Copy log path** to locate the diagnostic log. Saves and launch logs are kept separately under `saves/` and `logs/` inside the app's data directory.
+
+## Online play
+
+Games with a multiplayer mode show **Play online** under **Play** (or press O with the game selected). Windows, Linux and both Mac versions play together. Every player needs Retro Pocket and their own dump of a game that can join (see the table).
+
+1. Each player selects the game in their library, chooses **Play online** and types a name.
+2. One player chooses **Host a room**. The room shows an invite code of ten letters and digits (**Copy** copies it) and its address on the local network. On the same network, the room appears by itself in the others' list of rooms: click it. From elsewhere, type the invite code (or an address such as `203.0.113.5:47630`) and choose **Join**.
+3. The room lists its players with their ping, and anything that stops one from playing, such as another release of the game. When everyone is in, the host chooses **Start game** and the game starts on every computer.
+4. When a game ends, everyone is back in the room and the host can start another. **Leave room** (or **Close room** for the host) ends it.
+
+| System | How | Players | Who can join |
+| --- | --- | --- | --- |
+| NES, Super NES, Nintendo 64 | Retro Pocket's own window runs the game on every computer in lockstep: each frame uses every player's buttons, sent a few frames ahead. Every five seconds the computers compare their games; one that drifted continues from the host's. N64 games use the ParaLLEl N64 core online on every system | The game's own number (4 in Smash Bros. and the Stadium games) | The same release of the same game |
+| Game Boy, Game Boy Color | A link cable between the two games (Gambatte) | 2 | Red, Blue and Yellow trade and battle with each other, and with Gold, Silver and Crystal (Time Capsule). Other games link with themselves |
+| Game Boy Advance | A link cable (gpSP): the Cable Club | 2 | Ruby, Sapphire, Emerald, FireRed and LeafGreen |
+| Nintendo DS | melonDS local wireless | 2 | Diamond, Pearl, Platinum, HeartGold and SoulSilver; Black, White, Black 2 and White 2. Other games (Mario Kart DS, New Super Mario Bros., Kirby Super Star Ultra...) with themselves |
+| Nintendo 3DS | An Azahar multiplayer room (local wireless) | 2 | X, Y, Omega Ruby and Alpha Sapphire; Sun, Moon and Ultra Moon |
+| GameCube, Wii | Dolphin NetPlay | The game's own number | The same release of the same game |
+
+Wii U, Switch and Pokémon mini games have no online play here.
+
+- **Saves:** in lockstep games only the host's game saves (the guests play the host's game, so their own saves are left alone). Link cable, DS and 3DS players each save their own game, as after a real trade.
+- **DS, 3DS, GameCube and Wii:** these emulators connect by themselves. Retro Pocket fills in their network settings, and the room shows each player what to click when the emulator opens (for example in Dolphin: Tools → Start NetPlay, then Host, or Connect with the address already filled in). Their traffic travels through the room, so guests always connect to their own computer (127.0.0.1) and nothing but the host's room port has to be reachable.
+- **Reaching the host:** the room uses TCP port 47630 (or the next free one) on the host's computer. Retro Pocket asks the host's router to forward it (UPnP) and the room says whether that worked; if not, forward that port to the host's computer by hand, or play on one network. The first time you host, Windows and macOS ask whether Retro Pocket may accept connections: allow it.
+- **Speed:** lockstep games wait for every player's buttons before each frame. When a game starts, the room sets how far ahead they are sent from the slowest player's ping: on one network the buttons answer at once; over the internet they lag by a few frames, up to a sixth of a second. Link cable play over the internet is slower than on one network (each byte makes a round trip through the room), so trades take longer.
+- **Leaving:** when a player leaves or their connection drops, the others play on and the game window says so: in lockstep games that player's side stands still, and a link cable is unplugged. A guest who loses the host plays on alone. The room stays open for the next game.
 
 ## Updates
 
@@ -259,5 +286,7 @@ To run the tests:
 .venv/bin/python -m unittest discover -s tests -v       # Linux
 .venv\Scripts\python -m unittest discover -s tests -v    # Windows
 ```
+
+`tests/smoke_netplay.py` checks online play with real cores on one computer, one process per player: `smoke_netplay.py lockstep ROM CORE PLATFORM [FRAMES] [PLAYERS]` plays a game in lockstep with random buttons and fails if the players' games ever differ, and `smoke_netplay.py link GAMBATTE_CORE` passes bytes over a Game Boy link cable through a room, with small generated test programs (no game needed).
 
 On Windows, `tests\smoke_windows.py OUTPUT_DIR [GAME_ID ...]` starts real games from your ROM folder the way Play does, captures each emulator's window to a PNG and closes it again. On macOS, `.venv/bin/python tests/smoke_macos.py [GAME_ID ...]` does the same for this folder's setup, checking that each emulator opens a window and keeps running; with `--app "/Applications/Retro Pocket (Intel).app"` it tests a built app with its own Python and emulators (the Intel app under Rosetta on an Apple Silicon Mac).

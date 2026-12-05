@@ -4,6 +4,7 @@
     "title": "Pokémon Trading Card Game",
     "platform": "GBC",
     "year": 2000,
+    "players": 2,
     "variants": [
       {"label": "USA, Australia", "size": 1048576, "sha1": "0f8670a583255cff3e5b7ca71b5d7454d928fc48"},
       {"label": "Europe (En,Fr,De)", "size": 2097152, "sha1": "868e7b376e39f7d65a735538d90fbe6bbc99d198"},
@@ -27,6 +28,7 @@
     "title": "Pokémon Puzzle Challenge",
     "platform": "GBC",
     "year": 2000,
+    "players": 2,
     "variants": [
       {"label": "USA, Australia", "size": 2097152, "sha1": "bbf952412250ae511b3b862566e424ce6a672f99"},
       {"label": "Europe (En,Fr,De,Es,It)", "size": 2097152, "sha1": "e40d6a7f78b449e5a55baaaea7e227ab19d510e4"}

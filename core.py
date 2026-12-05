@@ -371,6 +371,7 @@ class Core:
         self._directory = native_path(directory)
         self._save_path = directory / 'cartridge.sav'
         self._save_format = save_format
+        self._ran = False  # Whether a frame has run (ParaLLEl N64 can't unload before one)
         self._save_length = None  # Bytes the save file had when loaded (gpSP keeps its length)
         self._save_tail = b''     # A GBA clock footer kept as it was (gpSP)
         self._rom = None if rom is None else bytes(rom)  # Borrowed by the core via a pointer
@@ -605,6 +606,7 @@ class Core:
         if not self._loaded:
             raise RuntimeError('Core is closed')
         self._lib.retro_run()
+        self._ran = True
 
     def frame(self):
         """The last frame as (bytes, width, height, pitch, pixel format), or None."""
@@ -835,6 +837,10 @@ class Core:
             except Exception:
                 pass
             if self._loaded:
+                if not self._ran:  # Closed before its first frame: some cores crash unloading then
+                    self._pressed.clear()
+                    self._analog.clear()
+                    self._lib.retro_run()
                 self._loaded = False
                 self._lib.retro_unload_game()
             if self._initialized:

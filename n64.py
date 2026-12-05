@@ -116,6 +116,61 @@ def _bundle_arguments(executable: Path) -> list[str]:
     return arguments
 
 
+# Online play runs N64 games in the built-in player (ParaLLEl N64), whose
+# cartridge.sav holds every kind of cartridge save in one block. Mupen64Plus
+# keeps the same bytes in one file per kind, named after the game.
+_SAVE_PARTS = (('.eep', 0, 0x800), ('.mpk', 0x800, 0x20000), ('.sra', 0x20800, 0x8000), ('.fla', 0x28800, 0x20000))
+_BLOCK = 0x48800
+
+
+def _mupen_saves(save_dir: Path):
+    """Mupen64Plus's save files in a game's folder: {suffix: path}, the newest of each kind."""
+    found = {}
+    for suffix, _, _ in _SAVE_PARTS:
+        files = [p for p in save_dir.glob(f'*{suffix}') if p.is_file() and not p.is_symlink()]
+        if files:
+            found[suffix] = max(files, key=lambda p: p.stat().st_mtime_ns)
+    return found
+
+
+def import_solo_save(save_dir: Path) -> None:
+    """Before an online game: start from the solo save (Mupen64Plus) when it is newer than the online one."""
+    solo = _mupen_saves(save_dir)
+    block_path = save_dir / 'cartridge.sav'
+    if not solo:
+        return
+    newest = max(p.stat().st_mtime_ns for p in solo.values())
+    if block_path.is_file() and block_path.stat().st_mtime_ns >= newest:
+        return
+    block = bytearray(block_path.read_bytes()[:_BLOCK] if block_path.is_file() else b'')
+    block += bytes(_BLOCK - len(block))
+    for suffix, offset, size in _SAVE_PARTS:
+        if suffix in solo:
+            data = solo[suffix].read_bytes()[:size]
+            block[offset:offset + len(data)] = data
+    temporary = block_path.with_name('cartridge.sav.tmp')
+    temporary.write_bytes(bytes(block))
+    temporary.replace(block_path)
+
+
+def export_online_save(save_dir: Path) -> None:
+    """After an online game: give its progress to the solo save files that exist (never creates any)."""
+    block_path = save_dir / 'cartridge.sav'
+    if not block_path.is_file():
+        return
+    block = block_path.read_bytes()
+    if len(block) < _BLOCK:
+        return
+    for suffix, path in _mupen_saves(save_dir).items():
+        offset, size = next((o, s) for x, o, s in _SAVE_PARTS if x == suffix)
+        old = path.read_bytes()
+        new = block[offset:offset + min(size, len(old) or size)]
+        if new != old[:len(new)] or len(old) != len(new):
+            temporary = path.with_name(path.name + '.tmp')
+            temporary.write_bytes(new)
+            temporary.replace(path)
+
+
 def launch(rom: bytes | Path, game_id: str, save_dir: Path) -> subprocess.Popen:
     """Stage catalog-verified Z64 bytes in the caller's per-title save directory.
 

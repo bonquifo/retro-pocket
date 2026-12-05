@@ -410,7 +410,7 @@ def _exit_on_signal(signum, frame):
 _STOP_SIGNALS = tuple(getattr(signal, name) for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK') if hasattr(signal, name))
 
 
-def open_core(rom_path, core_path, save_dir, platform, online=None):
+def open_core(rom_path, core_path, save_dir, platform, online=None, session=None):
     """The core for this game, with its save format and options."""
     from core import Core
     system = SYSTEMS.get(platform)
@@ -425,6 +425,8 @@ def open_core(rom_path, core_path, save_dir, platform, online=None):
     options = dict(CORE_OPTIONS.get(name, {}))
     if online:
         options.update(online.get('options', {}))
+    if session is not None and hasattr(session, 'core_options'):
+        options.update(session.core_options())  # Link cable settings
     needs_path = name in ('gpsp',)
     return Core(None if needs_path else rom_path.read_bytes(), str(core_path), save_dir,
                 path=rom_path, options=options, save_format=save_format,
@@ -437,7 +439,7 @@ def play(rom_path, core_path, save_dir, title, shoulders=True, platform=None, on
         import netplay
         session = netplay.connect(online)  # Before the core: link play may need its relay running
     try:
-        core = open_core(rom_path, core_path, save_dir, platform, online)
+        core = open_core(rom_path, core_path, save_dir, platform, online, session)
     except BaseException:
         if session is not None:
             session.close()

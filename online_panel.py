@@ -1,0 +1,383 @@
+"""The library's online play panel: host a room or join one (lobby.py), then start the game together.
+
+It takes the place of the cover grid and details while it is open. The host
+sees the room's invite code and who joined; Start game sends every player
+their seat and starts the host's own game. A guest's game starts by itself
+when the host starts. The panel never shows where games are kept.
+"""
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+
+import pygame as pg
+
+import lobby
+
+AREA = pg.Rect(28, 112, 784, 460)
+LEFT_X, LEFT_W = 48, 430
+RIGHT_X, RIGHT_W = 500, 292
+BOTTOM_Y = 522
+
+DESCRIPTIONS = {
+    'lockstep': 'Everyone plays in one game, each on their own computer. Each player needs this same '
+                'release of the game.',
+    'link': 'A link cable between two Game Boys: trade and battle with a friend. Gold, Silver and Crystal '
+            'link with Red, Blue and Yellow too.',
+    'netpacket': 'A link cable between two Game Boy Advance games: trade and battle in the Cable Club.',
+    'dolphin': 'Dolphin NetPlay: everyone plays together. Each player needs this same release of the game.',
+    'melonds': "Nintendo DS wireless play for two: trades, battles and the game's own wireless modes.",
+    'azahar': '3DS local wireless play through an Azahar room: trades, battles and multiplayer modes.',
+}
+# What to do in emulators that connect by themselves: (host, guest).
+GUIDES = {
+    'dolphin': ('When Dolphin opens: Tools > Start NetPlay, Host tab, pick the game, Host. Click Start '
+                'there once everyone is in.',
+                'When Dolphin opens: Tools > Start NetPlay, Connect tab (already filled in), Connect.'),
+    'melonds': ('When melonDS opens: Multiplayer > Host LAN game, OK. Then use the wireless mode in the game.',
+                'When melonDS opens: Multiplayer > Join LAN game > Direct connect, enter 127.0.0.1.'),
+    'azahar': ('When Azahar opens: Multiplayer > Host Room (filled in) > Host Room.',
+               'When Azahar opens: Multiplayer > Direct Connect (filled in) > Connect.'),
+}
+DISCOVER_EVERY = 3.0
+
+
+class OnlinePanel:
+    def __init__(self, app, game):
+        self.app = app
+        self.game = game
+        self.mode = lobby.online_mode(game)
+        release = getattr(app.library, 'release', lambda game: None)(game)
+        self.room_game = dict(game, release=release)
+        self.settings_path = Path(app.library.root) / 'online.json'
+        saved = self._load()
+        self.name = lobby.clean_name(saved.get('name') or 'Player')
+        self.address = str(saved.get('address') or '')[:64]
+        self.view = 'menu'          # menu, hosting, joining or joined
+        self.focus = None           # The text field being typed in: 'name' or 'address'
+        self.message = ''
+        self.hub = None
+        self.guest = None
+        self.rooms = []
+        self.playing = False
+        self.closed = False
+        threading.Thread(target=self._discover, name='lobby-discovery', daemon=True).start()
+
+    # ----- Settings ------------------------------------------------------------
+
+    def _load(self):
+        try:
+            data = json.loads(self.settings_path.read_text(encoding='utf-8'))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self):
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=self.settings_path.parent,
+                                             delete=False) as output:
+                json.dump({'name': self.name, 'address': self.address}, output)
+            os.replace(output.name, self.settings_path)
+        except OSError:
+            pass  # Only a convenience
+
+    # ----- Rooms -----------------------------------------------------------------
+
+    def _discover(self):
+        while not self.closed:
+            if self.view == 'menu':
+                try:
+                    self.rooms = [room for room in lobby.discover(timeout=1.0)
+                                  if not (self.hub and room['port'] == self.hub.port)]
+                except OSError:
+                    self.rooms = []
+            time.sleep(DISCOVER_EVERY)
+
+    def host(self):
+        self._leave_field()
+        self.name = lobby.clean_name(self.name)
+        self._save()
+        try:
+            self.hub = lobby.Hub(self.name, self.room_game, version=self._version()).start()
+        except (OSError, ValueError) as exc:
+            self.message = f'Could not open a room: {exc}'
+            return
+        self.view = 'hosting'
+        self.message = ''
+
+    def join(self, address=None):
+        self._leave_field()
+        text = address or self.address
+        try:
+            host, port = lobby.parse_address(text)
+        except ValueError as exc:
+            self.message = str(exc)
+            return
+        if address is None:
+            self.address = text.strip()
+        self.name = lobby.clean_name(self.name)
+        self._save()
+        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version())
+        self.view = 'joining'
+        self.message = ''
+
+    def join_room(self, room):
+        self.join(f"{room['address']}:{room['port']}")
+
+    def leave(self):
+        """Close the room (host) or leave it (guest); back to the start."""
+        if self.hub is not None:
+            self.hub.close()
+            self.hub = None
+        if self.guest is not None:
+            self.guest.leave()
+            self.guest = None
+        self.view = 'menu'
+        self.playing = False
+
+    def close(self):
+        self.leave()
+        self.closed = True
+        self._leave_field()
+
+    def start(self):
+        """The host's Start game."""
+        if self.hub is None or self.playing:
+            return
+        try:
+            settings = self.hub.start_game()
+        except ValueError as exc:
+            self.message = str(exc)
+            return
+        problem = self.app.start_online(self.game, settings)
+        if problem:
+            self.hub.end_game()
+            self.message = problem
+            return
+        self.playing = True
+        self.message = ''
+
+    def game_ended(self, message):
+        """The game this panel started has closed."""
+        self.playing = False
+        if self.hub is not None:
+            self.hub.end_game()  # The room stays open for another game
+        if self.guest is not None and not self.guest.closed:
+            self.guest.game_status(False, message or '')
+
+    def update(self):
+        guest = self.guest
+        if guest is None:
+            return
+        if self.view == 'joining' and guest.connected:
+            self.view = 'joined'
+        if guest.closed:
+            self.message = guest.error or 'The room closed'
+            self.guest = None
+            self.view = 'menu'
+            return
+        while guest.started:
+            start = guest.started.popleft()
+            if self.playing:
+                continue
+            problem = self.app.start_online(self.game, guest.online_settings(start))
+            if problem:
+                self.message = problem
+                guest.game_status(False, problem)
+            else:
+                self.playing = True
+                self.message = ''
+                guest.game_status(True)
+
+    @staticmethod
+    def _version():
+        import updater
+        build = updater.installation()
+        return build.version if build else ''
+
+    # ----- Text fields -------------------------------------------------------------
+
+    def _focus(self, field):
+        self.focus = field
+        pg.key.start_text_input()
+
+    def _leave_field(self):
+        if self.focus is not None:
+            self.focus = None
+            pg.key.stop_text_input()
+
+    def event(self, event):
+        """Handle typing and the panel's keys; True if the event was the panel's."""
+        if event.type == pg.TEXTINPUT and self.focus:
+            if self.focus == 'name':
+                self.name = (self.name + event.text)[:24]
+            else:
+                self.address = (self.address + event.text)[:64]
+            return True
+        if event.type != pg.KEYDOWN:
+            return False
+        if self.focus:
+            if event.key == pg.K_BACKSPACE:
+                if self.focus == 'name':
+                    self.name = self.name[:-1]
+                else:
+                    self.address = self.address[:-1]
+            elif event.key == pg.K_v and event.mod & (pg.KMOD_CTRL | pg.KMOD_META):
+                try:
+                    pasted = ' '.join((pg.scrap.get_text() or '').split())
+                except pg.error:
+                    pasted = ''
+                if self.focus == 'address':
+                    self.address = (self.address + pasted)[:64]
+                else:
+                    self.name = (self.name + pasted)[:24]
+            elif event.key in (pg.K_RETURN, pg.K_KP_ENTER):
+                field = self.focus
+                self._leave_field()
+                if field == 'address' and self.address.strip():
+                    self.join()
+            elif event.key in (pg.K_ESCAPE, pg.K_TAB):
+                self._leave_field()
+            return True
+        if event.key == pg.K_ESCAPE:
+            if self.view == 'menu':
+                self.app.close_online()
+            return True
+        return event.key in (pg.K_TAB, pg.K_c, pg.K_SLASH, pg.K_RETURN) or event.key in self.app._ARROWS
+
+    # ----- Drawing ---------------------------------------------------------------------
+
+    def field(self, name, rect, value, placeholder):
+        app = self.app
+        rect = pg.Rect(rect)
+        active = self.focus == name
+        pg.draw.rect(app.screen, '#1a2430', rect, border_radius=8)
+        pg.draw.rect(app.screen, '#a9ebad' if active else '#33465a', rect, width=2 if active else 1, border_radius=8)
+        font = app.fonts[23]
+        shown = value
+        while shown and font.size(shown)[0] > rect.w - 24:
+            shown = shown[1:]
+        if shown:
+            app.text(shown, rect.x + 12, rect.y + 10)
+        else:
+            app.text(placeholder, rect.x + 12, rect.y + 10, color='#7f91a6', width=rect.w - 24)
+        if active and time.monotonic() % 1 < .6:
+            x = rect.x + 13 + (font.size(shown)[0] if shown else 0)
+            pg.draw.line(app.screen, '#a9ebad', (x, rect.y + 9), (x, rect.bottom - 10), 2)
+        app.actions[f'online:field:{name}'] = (rect, lambda: self._focus(name))
+
+    def draw(self):
+        app = self.app
+        app.box(AREA, '#1c2632')
+        app.text(f"Play {self.game['title']} online", LEFT_X, AREA.y + 16, size=29, width=LEFT_W + 300)
+        y = app.wrapped(DESCRIPTIONS.get(self.mode, ''), LEFT_X, AREA.y + 50, width=LEFT_W, max_lines=2)
+        getattr(self, f'draw_{self.view}')(y + 14)
+        if self.message:
+            app.wrapped(self.message, LEFT_X, BOTTOM_Y - 46, color='#f2b8b5', width=LEFT_W, max_lines=2)
+
+    def draw_menu(self, y):
+        app = self.app
+        app.text('Your name', LEFT_X, y, size=20, color='#bac9da')
+        self.field('name', (LEFT_X, y + 22, 300, 40), self.name, 'Player')
+        y += 82
+        app.action('Host a room', (LEFT_X, y, 200, 40), self.host, primary=True, name='online:host')
+        app.wrapped('Friends join with the invite code it shows.', LEFT_X + 214, y + 2, width=LEFT_W - 214,
+                    max_lines=2)
+        y += 64
+        app.text("Join a friend's room", LEFT_X, y, size=20, color='#bac9da')
+        self.field('address', (LEFT_X, y + 22, 300, 40), self.address, 'Invite code or address')
+        app.action('Join', (LEFT_X + 312, y + 22, 118, 40), self.join, name='online:join')
+        app.action('Back', (RIGHT_X + RIGHT_W - 110, BOTTOM_Y, 110, 40), app.close_online, name='online:back')
+        app.text('Rooms on your network', RIGHT_X, AREA.y + 20, size=20, color='#a9ebad')
+        if not self.rooms:
+            app.wrapped('None found yet. Rooms on your network show up here by themselves.', RIGHT_X,
+                        AREA.y + 46, width=RIGHT_W)
+        for i, room in enumerate(self.rooms[:7]):
+            label = f"{room['name']}: {room['game']}  ({room['members']}/{room['players']})"
+            app.action(label, (RIGHT_X, AREA.y + 46 + i * 48, RIGHT_W, 40), lambda room=room: self.join_room(room),
+                       centered=False, name=f'online:room:{i}')
+
+    def draw_hosting(self, y):
+        app, hub = self.app, self.hub
+        code, reach = hub.invite()
+        app.text('Invite code', LEFT_X, y, size=20, color='#bac9da')
+        app.text(code, LEFT_X, y + 22, size=40)
+        app.action('Copy', (LEFT_X + 250, y + 18, 90, 38), lambda: self.copy(code), name='online:copy')
+        y += 70
+        reach_text = hub.upnp_status or ''
+        if reach == 'network':
+            reach_text = ' '.join((reach_text.rstrip('.') + '.' if reach_text and not reach_text.endswith('…')
+                                   else reach_text, 'For now, this code works on your network.')).strip()
+        y = app.wrapped(reach_text, LEFT_X, y, width=LEFT_W, max_lines=3)
+        y = app.wrapped(f'On your network: {lobby.local_address()}:{hub.port}. If your computer asks, allow '
+                        'Retro Pocket to accept connections.', LEFT_X, y + 4, width=LEFT_W, max_lines=2)
+        if self.mode in GUIDES:
+            y = app.wrapped(GUIDES[self.mode][0], LEFT_X, y + 8, color='#a9ebad', width=LEFT_W, max_lines=3)
+        state = hub.state()
+        notes = list(hub.notes)[-2:]
+        for i, note in enumerate(notes):
+            app.text(note, LEFT_X, BOTTOM_Y - 96 + 22 * i, size=20, color='#bac9da', width=LEFT_W)
+        ready = sum(1 for m in state['members'] if not m['host'] and not m['problem'])
+        if self.playing or state['playing']:
+            app.text('Playing…', LEFT_X, BOTTOM_Y + 10, color='#a9ebad')
+        elif ready:
+            app.action('Start game', (LEFT_X, BOTTOM_Y, 180, 40), self.start, primary=True, name='online:start')
+        else:
+            app.text('Waiting for players…', LEFT_X, BOTTOM_Y + 10, color='#bac9da')
+        app.action('Close room', (LEFT_X + 192, BOTTOM_Y, 150, 40), self.leave, name='online:close')
+        self.draw_members(state)
+
+    def draw_joining(self, y):
+        host, port = self.guest.address
+        self.app.text(f'Connecting to {host}:{port}…', LEFT_X, y, width=LEFT_W)
+        self.app.action('Cancel', (LEFT_X, BOTTOM_Y, 130, 40), self.leave, name='online:cancel')
+
+    def draw_joined(self, y):
+        app, guest = self.app, self.guest
+        state = guest.state or {}
+        app.text(f"{state.get('host', 'The host')}'s room: {state.get('game', '')}", LEFT_X, y, width=LEFT_W)
+        y += 30
+        mine = next((m for m in state.get('members', ()) if m['id'] == guest.member), None)
+        color = '#a9ebad'
+        if self.playing:
+            text = 'Playing…'
+        elif mine and mine.get('problem'):
+            text, color = mine['problem'], '#f2b8b5'
+        elif state.get('playing'):
+            text = 'The others are playing; the next game will include you.'
+        else:
+            text = f"Waiting for {state.get('host', 'the host')} to start the game…"
+        y = app.wrapped(text, LEFT_X, y, color=color, width=LEFT_W, max_lines=3)
+        if self.mode in GUIDES:
+            app.wrapped(GUIDES[self.mode][1], LEFT_X, y + 8, width=LEFT_W, max_lines=3)
+        if guest.error:
+            app.wrapped(guest.error, LEFT_X, BOTTOM_Y - 46, color='#f2b8b5', width=LEFT_W, max_lines=2)
+        app.action('Leave room', (LEFT_X, BOTTOM_Y, 150, 40), self.leave, name='online:leave')
+        self.draw_members(state)
+
+    def draw_members(self, state):
+        app = self.app
+        members = state.get('members', [])
+        app.text(f"Players  {len(members)}/{state.get('players', 2)}", RIGHT_X, AREA.y + 20, size=20,
+                 color='#a9ebad')
+        y = AREA.y + 46
+        for member in members[:8]:
+            app.box((RIGHT_X, y, RIGHT_W, 46), '#283546', radius=8)
+            role = 'host' if member['host'] else f"{member['rtt']} ms"
+            app.text(member['name'], RIGHT_X + 10, y + 4, size=23, width=RIGHT_W - 90)
+            app.text(role, RIGHT_X + RIGHT_W - 74, y + 6, size=20, color='#bac9da', width=66)
+            detail = member['problem'] or member['game']
+            app.text(detail, RIGHT_X + 10, y + 26, size=20, color='#f2b8b5' if member['problem'] else '#bac9da',
+                     width=RIGHT_W - 20)
+            y += 52
+
+    def copy(self, text):
+        try:
+            pg.scrap.put_text(text)
+            self.message = ''
+            self.app.status = 'Invite code copied.'
+        except pg.error:
+            self.app.status = f'Invite code: {text}'

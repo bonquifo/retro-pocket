@@ -12,6 +12,7 @@ import pygame as pg
 
 import compat
 import covers
+import lobby
 import updater
 from core import locate_core  # noqa: F401  (re-exported for callers)
 from launch_screen import LaunchScreen, window_icon
@@ -83,6 +84,7 @@ class App:
             pg.event.pump()  # Lets the window appear (macOS) before the library loads
         self.index = self.scroll = 0
         self.searching, self.query, self.session = False, '', None
+        self.online = None  # The online play panel (online_panel.OnlinePanel) while it is open
         # Categories in catalogue order; the Pokémon catalogue loads first.
         self.categories = list(dict.fromkeys(series(g) for g in library.games)) or [DEFAULT_SERIES]
         self.category = self.categories[0]
@@ -280,15 +282,15 @@ class App:
     def box(self, rect, color, radius=10):
         return pg.draw.rect(self.screen, color, rect, border_radius=radius)
 
-    def action(self, label, rect, callback, *, primary=False, centered=True):
+    def action(self, label, rect, callback, *, primary=False, centered=True, name=None):
         r = self.box(rect, ACCENT if primary else SURFACE)
         color = DARK if primary else INK
         if centered:
             rendered = render_text(self.fonts[23], label, color)
             self.screen.blit(rendered, rendered.get_rect(center=r.center))
         else:
-            self.text(label, r.x+12, r.y+10, color=color)
-        self.actions[label] = (r, callback)
+            self.text(label, r.x+12, r.y+10, color=color, width=r.w - 24)
+        self.actions[name or label] = (r, callback)
 
     def pill(self, name, label, x, y, active, callback):
         r = self.box((x, y, self.fonts[20].size(label)[0] + 26, 26), ACCENT if active else SURFACE, radius=8)
@@ -397,8 +399,11 @@ class App:
 
     def draw_library(self):
         self.text('RETRO POCKET', 28, 27, size=40)
-        self.draw_search()
         self.icon_button('fullscreen', FULLSCREEN_RECT, self.window_frame.toggle_fullscreen)
+        if self.online is not None:
+            self.online.draw()  # In place of the tabs, covers and details
+            return
+        self.draw_search()
         x = 28
         for name in self.categories:
             r = self.pill('tab:' + name, f'{name}  {self.category_count(name)}', x, TABS_Y,
@@ -528,6 +533,9 @@ class App:
         if not self.searching and (installed or found or self.scanning):
             self.action('Play', (DX, y, DW, 40), self.play, primary=True)
             y += 50
+            if lobby.online_mode(game):
+                self.action('Play online', (DX, y, DW, 40), self.open_online)
+                y += 50
         variants = game.get('variants', ())
         room = (bottom - y - 22) // 20
         if not variants or room < 1:
@@ -670,6 +678,44 @@ class App:
         except (OSError, ValueError) as exc:
             self.status = f'Could not start emulator: {exc}'
 
+    def open_online(self):
+        """Open the online play panel for the selected game."""
+        game = self.game
+        if self.searching or game is None or self.online is not None:
+            return
+        if not lobby.online_mode(game):
+            self.status = f"{game['title']} has no online play here."
+            return
+        source = getattr(self.library, 'source', self.library.path)
+        if game.get('unavailable') or not source(game).is_file():
+            self.status = ('Still loading your games; try again in a moment.' if self.scanning
+                           else 'This game is not in your collection.')
+            return
+        from online_panel import OnlinePanel
+        self.online = OnlinePanel(self, game)
+        self.status = ''
+
+    def close_online(self):
+        if self.online is not None:
+            self.online.close()
+            self.online = None
+
+    def start_online(self, game, settings):
+        """Start ``game`` for online play; None, or why it could not start."""
+        if self.session is not None:
+            return 'Close the game that is running first.'
+        source = getattr(self.library, 'source', self.library.path)
+        if not source(game).is_file():
+            return 'This game is not in your collection.'
+        try:
+            self.session = EmulatorSession.for_game(self.library, game, self.core_path, online=settings)
+        except (OSError, ValueError) as exc:
+            return f'Could not start the game: {exc}'
+        self.session_title = game['title']
+        self.session_started = time.monotonic()
+        self.status = OPENING
+        return None
+
     # ----- Input and main loop ---------------------------------------------
 
     _REPAINT_EVENTS = tuple(getattr(pg, name) for name in (
@@ -708,6 +754,8 @@ class App:
             return
         if event.type in (pg.QUIT, pg.WINDOWCLOSE):
             self.running = False
+        elif self.online is not None and self.online.event(event):
+            pass
         elif event.type == pg.TEXTINPUT and self.searching:
             # SDL can deliver the slash that opened the search as text as well.
             self.query = (self.query + event.text.replace('/', ' '))[:128].lstrip()
@@ -738,6 +786,8 @@ class App:
                     self.play()
                 elif event.key == pg.K_c:
                     self.set_view(not self.show_all)
+                elif event.key == pg.K_o:
+                    self.open_online()
         elif event.type == pg.MOUSEWHEEL:
             self.scroll_by(-event.y * WHEEL_STEP)
         elif event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
@@ -748,6 +798,9 @@ class App:
                         if rect.collidepoint(logical)), None)
             if self.searching and (hit is None or not hit[0].startswith('search')):
                 self.end_search()  # Clicking elsewhere finishes typing; the filter stays.
+            if self.online is not None and self.online.focus and (hit is None or
+                                                                   not hit[0].startswith('online:field')):
+                self.online._leave_field()
             if hit is not None:
                 hit[1]()
 
@@ -764,10 +817,15 @@ class App:
                 and time.monotonic() - self.session_started >= PLAYING_AFTER):
             self.status = f'Playing {self.session_title}. Close its window to come back here.'
         if self.session is not None and (code := self.session.process.poll()) is not None:
-            self.status = exit_message(code, self.session.log) or 'Returned from emulator.'
+            message = exit_message(code, self.session.log)
+            self.status = message or 'Returned from emulator.'
             self.last_log = self.session.log if code else None
             self.session = None
             self.confirm_force = False
+            if self.online is not None and self.online.playing:
+                self.online.game_ended(message)
+        if self.online is not None:
+            self.online.update()
 
     def run_launch_screen(self, clock):
         """Show the launch screen until it has cross-faded into the library; a key or click skips it."""
@@ -813,6 +871,7 @@ class App:
                     self.draw()
                 clock.tick(30)
         finally:
+            self.close_online()
             render_text.cache_clear()
             covers.clear_caches()
             pg.quit()

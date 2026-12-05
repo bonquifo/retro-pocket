@@ -125,3 +125,18 @@ Emulators installed by `setup.cmd`: the libretro buildbot's mGBA core (GBA saves
 | Found and handled | Windows DeSmuME ignores the settings folder beside it when its program is under `%TEMP%` (it uses `%LOCALAPPDATA%\DeSmuME`); Retro Pocket's data folder is outside `%TEMP%`, and a launch-log warning covers `--data-dir` there. DeSmuME's default 1× window was too small on a 4K display, so each game's settings start at 2×. |
 | Not tested on Windows | Keyboard and gamepad input inside DeSmuME, Mupen64Plus and Azahar (their key settings use the same formats as on Linux, where they were verified); in-game saving beyond the files created at boot; Dolphin and PokeMini (not installed, no dumps); the X11 smoke scripts (`smoke_*.py`, `x11_mgba_smoke.py`), which are Linux only. |
 
+## Online play (2026-12-04, Windows 11, every player on this PC, the owner's dumps read in place)
+
+Each "computer" was a separate Retro Pocket data folder and process; the room ran on 127.0.0.1.
+
+| Check | Result |
+| --- | --- |
+| Unit tests (`tests/test_netplay.py`) | Rooms: join, start, end and close; a different game or release refused with the reason shown; a wrong game token refused; LAN discovery; a full room. Lockstep with three seats: identical states; a drifted seat continues from the host's game; host and guests play on when another leaves; a guest whose game never loads is dropped after 90 s. Link cable: bytes cross, and a departed partner reads as an unplugged cable. UDP tunnels for Dolphin, melonDS and Azahar. |
+| Lockstep with real cores (`tests/smoke_netplay.py lockstep`) | Super Mario World (Snes9x) and Super Smash Bros. (ParaLLEl N64), random buttons on every seat: identical checksums at every checkpoint and identical final states, with no resynchronisation. |
+| Link cable with a real core (`tests/smoke_netplay.py link`) | Two generated Game Boy programs on Gambatte each received the other's byte through the room. |
+| Through Play's own path (`EmulatorSession.for_game` with a room's settings) | Super Mario World and Super Smash Bros.: both windows ran at 60 fps with identical checksums every 300 frames; the host's `cartridge.sav` was written and the guest's left alone. Pokémon Red with Gold (Gambatte) and Ruby with Sapphire (gpSP) started, linked and saved. Melee (Dolphin): both sides opened with their NetPlay settings filled in and the game listed. Platinum with Pearl (melonDS): the LAN settings were written and kept. X with Y (Azahar): the multiplayer room settings were read and kept. |
+| Saves between cores | mGBA ↔ Gambatte (Gold with its clock, Red) and mGBA ↔ gpSP (Ruby with its clock, FireRed) kept the save memory and clock byte-exact. N64 Mupen64Plus save files ↔ the online `cartridge.sav`: unit tests. |
+| Speed | The N64 game state sent to guests at the start: 16.8 MB, compressed to 1.58 MB in 54 ms (SNES: 823 KB to 96 KB). |
+| Found and fixed | ParaLLEl N64 can't snapshot, and crashes on closing, before its first frame: every seat now runs one frame first. A freshly loaded N64 state could drift from the host's running game: the host now continues from the very state it sends. A guest that jumped ahead could wait forever for its own skipped inputs. |
+| Not tested | Separate computers, real internet paths and routers (UPnP), hosts on Linux or macOS (the same code; CI runs the unit tests on each), playing past the connection dialogs in Dolphin, melonDS and Azahar, and N64 lockstep between Intel and Apple Silicon Macs. |
+

@@ -171,6 +171,7 @@ class Library:
         self.root = Path(root) if root is not None else _default_root()
         self.rom_dir = Path(rom_dir).expanduser().resolve() if rom_dir is not None else None
         self._found = {}  # game ID -> ROM file discovered by scan()
+        self._releases = {}  # game ID -> the digest that file matched
         primary = Path(catalog or base_catalog or Path(__file__).with_name('catalog.json'))
         self.games = _load_catalogs(primary, catalog is None)
         self._games_by_id = {}
@@ -216,6 +217,15 @@ class Library:
     def found(self, game) -> Path | None:
         """The ROM-folder file that scan() matched to this game, if any."""
         return self._found.get(game.get('id')) if isinstance(game, dict) else None
+
+    def release(self, game) -> str | None:
+        """Which of the catalogue's releases the ROM folder's copy is: its label (a copier header
+        aside, which emulators skip), or None if unknown. Online play needs the same release."""
+        digest = self._releases.get(game.get('id')) if isinstance(game, dict) else None
+        for variant in (game.get('variants') or ()) if digest else ():
+            if digest in (variant.get('sha1'), variant.get('sha256')):
+                return str(variant.get('label', '')).replace(' (copier header)', '') or None
+        return None
 
     def source(self, game) -> Path:
         """Where Play reads the game from: an imported copy, else the ROM folder."""
@@ -265,6 +275,7 @@ class Library:
         except (OSError, ValueError):
             index = {}
         found = {} if only is None else dict(self._found)
+        releases = {} if only is None else dict(self._releases)
         changed = False
         if only is None:  # Forget files that were removed or no longer match any size.
             keys = {key for _, key, _ in candidates}
@@ -287,7 +298,9 @@ class Library:
                     # Deterministic: the first matching file in path order wins.
                     if current is None or order[key] < order[str(current)]:
                         found[game_id] = Path(key)
+                        releases[game_id] = digest
             self._found = dict(found)
+            self._releases = dict(releases)
 
         done = 0
         pending = []
@@ -328,6 +341,7 @@ class Library:
             except OSError:
                 pass  # The cache is an optimisation; matching already succeeded.
         self._found = found
+        self._releases = releases
         return dict(found)
 
     def staged_name(self, game) -> str:

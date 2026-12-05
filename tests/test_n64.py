@@ -185,3 +185,38 @@ class N64LaunchTests(unittest.TestCase):
         self.assertEqual(n64._bundle_arguments(program), [
             '--plugindir', str(bundle), '--datadir', str(bundle),
             '--corelib', str(bundle / 'mupen64plus.dll'), '--gfx', 'mupen64plus-video-glide64mk2'])
+
+
+class N64OnlineSaveTests(unittest.TestCase):
+    """Online play's built-in player and Mupen64Plus share a game's progress."""
+
+    def test_solo_progress_goes_online_and_comes_back(self):
+        import n64
+        with tempfile.TemporaryDirectory() as tmp:
+            saves = Path(tmp)
+            sram = saves / 'Super Smash Bros. (U) [!]-F7C52568.sra'
+            sram.write_bytes(bytes(range(256)) * 128)
+            n64.import_solo_save(saves)
+            block = (saves / 'cartridge.sav').read_bytes()
+            self.assertEqual(len(block), 0x48800)
+            self.assertEqual(block[0x20800:0x28800], sram.read_bytes())
+            self.assertEqual(block[:0x800], bytes(0x800))
+            # The online game saves; the solo file gets its progress, and no new files appear.
+            changed = bytearray(block)
+            changed[0x20800:0x20804] = b'GOAL'
+            (saves / 'cartridge.sav').write_bytes(bytes(changed))
+            n64.export_online_save(saves)
+            self.assertEqual(sram.read_bytes()[:4], b'GOAL')
+            self.assertEqual(len(sram.read_bytes()), 0x8000)
+            self.assertEqual(sorted(p.suffix for p in saves.iterdir()), ['.sav', '.sra'])
+
+    def test_an_older_solo_save_does_not_replace_online_progress(self):
+        import n64
+        with tempfile.TemporaryDirectory() as tmp:
+            saves = Path(tmp)
+            eeprom = saves / 'Game-01234567.eep'
+            eeprom.write_bytes(b'\x01' * 0x800)
+            os.utime(eeprom, (1_000_000, 1_000_000))
+            (saves / 'cartridge.sav').write_bytes(b'\x02' * 0x48800)
+            n64.import_solo_save(saves)
+            self.assertEqual((saves / 'cartridge.sav').read_bytes()[:4], b'\x02' * 4)

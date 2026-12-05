@@ -98,7 +98,15 @@ def run_game(library, game_id, core=None, online=None):
             placed = library.place(game, saves.resolve() / library.staged_name(game))
             if platform == 'N64' and _n64_built_in(online):
                 from core import locate_core  # Avoids loading pygame in the worker
-                process = built_in_player(placed, locate_core(name='parallel_n64'), saves, game, platform, online)
+                core_path = locate_core(name='parallel_n64')
+                if online and int(online.get('slot', 0)) == 0:
+                    # The host plays on with their solo save, and brings the progress back.
+                    import n64
+                    n64.import_solo_save(saves)
+                    code = wait(built_in_player(placed, core_path, saves, game, platform, online))
+                    n64.export_online_save(saves)
+                    return code
+                process = built_in_player(placed, core_path, saves, game, platform, online)
             elif platform == 'NDS':
                 from ds import launch
                 process = launch(placed, game_id, saves, **_online(online))
