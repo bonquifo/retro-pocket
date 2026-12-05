@@ -208,72 +208,105 @@ class TestEverywhere(unittest.TestCase):
             self.assertFalse(netguard.preload({'mode': 'dolphin'}, '/cache'))
             shim.assert_not_called()
 
-    def test_describe(self):
+    def test_problems_the_host_hears_of(self):
         guard = mock.Mock()
-        firewall = mock.Mock(state='missing')
-        self.assertEqual(netguard.describe('lockstep', None, None), (True, ''))
+        firewall = mock.Mock(asked=True)
+        firewall.needed.return_value = False
+        self.assertIsNone(netguard.problem('lockstep', None, None))
+        firewall.needed.return_value = True
+        text, fixable = netguard.problem('lockstep', None, firewall)  # Windows said no: friends may not get in
+        self.assertTrue(fixable)
+        self.assertIn('Windows', text)
+        firewall.needed.return_value = False
         with mock.patch.object(netguard, 'LINUX', True):
             with mock.patch.object(netguard, 'shim_available', return_value=True):
-                self.assertTrue(netguard.describe('dolphin', None, None)[0])
+                self.assertIsNone(netguard.problem('dolphin', None, firewall))
             with mock.patch.object(netguard, 'shim_available', return_value=False):
-                sealed, text = netguard.describe('dolphin', None, None)
-                self.assertFalse(sealed)
-                self.assertIn('C compiler', text)
-            for state, sealed in (('local', True), ('waiting', True), ('open', False), ('unknown', False)):
+                self.assertEqual(netguard.problem('dolphin', None, firewall)[1], False)
+            for state, quiet in (('local', True), ('waiting', True), ('unknown', True), ('open', False)):
                 guard.state.return_value = state
-                self.assertEqual(netguard.describe('melonds', guard, None)[0], sealed, state)
+                self.assertEqual(netguard.problem('melonds', guard, firewall) is None, quiet, state)
         with mock.patch.object(netguard, 'LINUX', False):
-            guard.state.return_value = 'guarded'
-            sealed, text = netguard.describe('azahar', guard, firewall)
-            self.assertFalse(sealed)  # Broadcasts still reach it
-            self.assertIn('firewall rule', text)
-            self.assertFalse(netguard.describe('azahar', None, None)[0])
-            firewall.state = 'on'
-            self.assertTrue(netguard.describe('azahar', guard, firewall)[0])
-            guard.state.return_value = 'open'
-            self.assertTrue(netguard.describe('azahar', guard, firewall)[0])  # The firewall rule holds regardless
-            firewall.state = 'off'
-            sealed, text = netguard.describe('azahar', guard, firewall)
-            self.assertFalse(sealed)
-            self.assertIn("couldn't guard", text)
+            for state, quiet in (('guarded', True), ('waiting', True), ('local', True), ('open', False)):
+                guard.state.return_value = state
+                self.assertEqual(netguard.problem('azahar', guard, firewall) is None, quiet, state)
+            self.assertIsNone(netguard.problem('azahar', None, firewall))
 
-    def firewall(self, answer):
-        result = mock.Mock(stdout=json.dumps(answer).encode())
-        with mock.patch.object(compat, 'WINDOWS', True), mock.patch('subprocess.run', return_value=result):
-            return netguard.firewall_state()
+    def test_guards_step_aside_for_the_firewall_rules(self):
+        with mock.patch.object(compat, 'WINDOWS', True), mock.patch.object(netguard, '_firewall_state', 'on'), \
+                mock.patch.object(netguard, 'LINUX', False):
+            guard = netguard.Guard((free_udp_port(),)).start()
+            self.addCleanup(guard.close)
+            self.assertEqual((guard.kind, guard.state(), guard.guarded()), ('firewall', 'local', set()))
+
+    def state(self, **changes):
+        on = {'enabled': 'True', 'action': 'Block', 'ports': ['2626', '7063', '7064', '24872'], 'rooms': 2,
+              'blocked': 0, 'active': ['Private'], 'profiles': ['Domain=True', 'Private=True', 'Public=True']}
+        return netguard.read_state(dict(on, **changes))
 
     def test_firewall_state(self):
-        on = {'enabled': 'True', 'action': 'Block', 'ports': ['2626', '7063', '7064', '24872'],
-              'active': ['Private'], 'profiles': ['Domain=True', 'Private=True', 'Public=True']}
-        self.assertEqual(self.firewall(on), 'on')
-        self.assertEqual(self.firewall(dict(on, ports=['2626'])), 'missing')
-        self.assertEqual(self.firewall(dict(on, enabled='False')), 'missing')
-        self.assertEqual(self.firewall(dict(on, enabled='', action='', ports=[])), 'missing')
-        self.assertEqual(self.firewall(dict(on, profiles=['Domain=True', 'Private=False', 'Public=True'])), 'off')
-        self.assertEqual(self.firewall(dict(on, active=['DomainAuthenticated'])), 'on')  # Private is off-network
-        self.assertIsNone(self.firewall('nonsense'))
+        self.assertEqual(self.state(), 'on')
+        self.assertEqual(self.state(ports=['2626']), 'missing')
+        self.assertEqual(self.state(enabled='False'), 'missing')
+        self.assertEqual(self.state(enabled='', action='', ports=[]), 'missing')
+        self.assertEqual(self.state(rooms=1), 'missing')     # Friends couldn't reach the room
+        self.assertEqual(self.state(blocked=1), 'missing')   # Windows blocks Retro Pocket: that beats the rules
+        self.assertEqual(self.state(profiles=['Domain=True', 'Private=False', 'Public=True']), 'off')
+        self.assertEqual(self.state(active=['DomainAuthenticated']), 'on')  # Private is off-network
+        self.assertIsNone(netguard.read_state('nonsense'))
+        result = mock.Mock(stdout=b'{"enabled": "True"}')
+        with mock.patch.object(compat, 'WINDOWS', True), mock.patch('subprocess.run', return_value=result) as run:
+            self.assertEqual(netguard.firewall_state(r"C:\Users\O'Brien\Retro Pocket\python\pythonw.exe"),
+                             'missing')
+        script = __import__('base64').b64decode(run.call_args.args[0][-1]).decode('utf-16-le')
+        self.assertIn("'C:\\Users\\O''Brien\\Retro Pocket\\python\\pythonw.exe'", script)  # Quoted for PowerShell
         with mock.patch.object(compat, 'WINDOWS', False):
             self.assertIsNone(netguard.firewall_state())
 
-    def test_adding_the_firewall_rule(self):
+    def test_setting_windows_up(self):
         fake = mock.Mock()
+        path = r'C:\Games\Retro Pocket\python\pythonw.exe'
         with mock.patch.dict(sys.modules, {'_win32': fake}):
             fake.run_elevated.return_value = 0
-            self.assertIsNone(netguard.add_firewall_rule())
+            self.assertIsNone(netguard.setup_windows(path))
             program, parameters, _ = fake.run_elevated.call_args.args
             self.assertTrue(str(program).lower().endswith('powershell.exe'))
-            self.assertIn('-EncodedCommand', parameters)
+            script = __import__('base64').b64decode(parameters.split()[-1]).decode('utf-16-le')
             fake.run_elevated.return_value = None  # The player said no
-            self.assertIn('permission', netguard.add_firewall_rule())
+            self.assertEqual(netguard.setup_windows(path), netguard.DECLINED)
             fake.run_elevated.return_value = 1
-            self.assertIn('Could not', netguard.add_firewall_rule())
+            self.assertIn('error 1', netguard.setup_windows(path))
             fake.run_elevated.side_effect = OSError('nope')
-            self.assertIn('nope', netguard.add_firewall_rule())
+            self.assertIn('nope', netguard.setup_windows(path))
         for port in netguard.ALL_PORTS:
-            self.assertIn(str(port), netguard._ADD_SCRIPT)
-        self.assertIn('-Action Block', netguard._ADD_SCRIPT)
-        self.assertIn('-Profile Any', netguard._ADD_SCRIPT)
+            self.assertIn(str(port), script)
+        self.assertIn('-LocalPort 47630-47639', script)
+        self.assertIn("-Program $program", script)
+        self.assertIn(f"$program = '{path}'", script)
+        self.assertIn("-Action Block", script)
+        self.assertIn("Remove-NetFirewallRule", script)     # Windows's own blocks of Retro Pocket go
+        self.assertEqual(script.count('-Profile Any'), script.count('New-NetFirewallRule'))  # Any network type
+        self.assertGreaterEqual(script.count('New-NetFirewallRule'), 4)
+        # Each copy of Retro Pocket has rules of its own
+        self.assertNotEqual(netguard._rooms_rule('TCP', path), netguard._rooms_rule('TCP', path + 'x'))
+        self.assertEqual(netguard._rooms_rule('TCP', path), netguard._rooms_rule('TCP', path.upper()))
 
+    def test_rules_for_the_emulators_retro_pocket_brings(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.assertEqual(netguard._emulator_rules(folder), '')  # None here: no rules
+        (folder / 'dolphin').mkdir()
+        (folder / 'dolphin' / 'Dolphin.exe').write_bytes(b'MZ')
+        lines = netguard._emulator_rules(folder).splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('-Action Block', lines[1])
+        self.assertIn(f"-Program '{folder / 'dolphin' / 'Dolphin.exe'}'", lines[1])
+        self.assertIn('-Direction Inbound', lines[1])
+
+    @unittest.skipUnless(compat.WINDOWS, 'Windows')
+    def test_this_program(self):
+        self.assertTrue(Path(netguard.program()).is_file())
+        self.assertTrue(netguard.program().lower().endswith('.exe'))
 
 if __name__ == '__main__':
     unittest.main()

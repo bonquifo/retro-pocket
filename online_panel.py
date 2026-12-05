@@ -10,9 +10,10 @@ WFC modes in a room (wfc.py): the host picks the room's type before hosting.
 
 Joining always takes the room's invite code, which holds its key: a room
 listed on this network is joined at its address there, with the key from the
-code typed in. Codes aren't saved. When the room's emulator plays over the
-network, the host sees how other devices are kept from it (netguard.py), and
-on Windows can add the firewall rule that makes that airtight.
+code typed in. Codes aren't saved. On Windows, the first time someone hosts,
+Retro Pocket sets Windows Firewall up for online play (netguard.py), with one
+question from Windows that the panel explains first. The room only speaks of
+the network when something needs the host's attention.
 """
 import json
 import os
@@ -23,6 +24,7 @@ import time
 
 import pygame as pg
 
+import compat
 import lobby
 import netguard
 import wfc
@@ -61,7 +63,9 @@ GUIDES = {
             "When the game opens, go online in it (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; "
             "Brawl: Wi-Fi, then With Anyone), the same as the host: the room's players meet there."),
 }
+MACOS = compat.MACOS
 DISCOVER_EVERY = 3.0
+SETUP_PAUSE = 1.5   # Seconds to read why Windows is about to ask, before it does
 
 
 class OnlinePanel:
@@ -78,8 +82,9 @@ class OnlinePanel:
         self.name = lobby.clean_name(saved.get('name') or 'Player')
         self.address = ''           # The invite code typed in (never saved: it holds a room's key)
         self.picked = None          # A room on this network clicked, waiting for its code
-        self.firewall = netguard.Firewall().refresh() if set(self.modes) & set(netguard.EMULATORS) else None
-        self.view = 'menu'          # menu, hosting, joining or joined
+        self.firewall = netguard.Firewall().refresh()  # Windows: is online play set up here?
+        self.preparing = 0.0        # When hosting started waiting for the setup
+        self.view = 'menu'          # menu, preparing, hosting, joining or joined
         self.focus = None           # The text field being typed in: 'name' or 'address'
         self.message = ''
         self.hub = None
@@ -124,6 +129,12 @@ class OnlinePanel:
         self._leave_field()
         self.name = lobby.clean_name(self.name)
         self._save()
+        if self.firewall.busy or (self.firewall.needed() and not self.firewall.asked):
+            self.view, self.preparing, self.message = 'preparing', time.monotonic(), ''
+            return  # update() opens the room once Windows is set up (or was asked)
+        self._open_room()
+
+    def _open_room(self):
         try:
             self.hub = lobby.Hub(self.name, self.room_game, version=self._version(), mode=self.mode).start()
         except (OSError, ValueError) as exc:
@@ -154,8 +165,8 @@ class OnlinePanel:
             if room is not None:
                 self.picked = room
                 self._focus('address')
-            self.message = (f"Type {room['name']}'s invite code to join: it holds the room's key." if room
-                            else "Type the room's invite code: it holds the room's key.")
+            self.message = (f"Paste {room['name']}'s invite code to join their room." if room
+                            else 'Paste the invite code the host sent you.')
             return
         self.name = lobby.clean_name(self.name)
         self._save()
@@ -216,8 +227,13 @@ class OnlinePanel:
             self.guest.game_status(False, message or '')
 
     def update(self):
-        if self.firewall is not None and self.firewall.message:
+        if self.firewall.message:
             self.message, self.firewall.message = self.firewall.message, ''
+        if self.view == 'preparing' and not self.firewall.busy:
+            if not (self.firewall.needed() and not self.firewall.asked):
+                self._open_room()
+            elif time.monotonic() - self.preparing >= SETUP_PAUSE:
+                self.firewall.setup()  # Windows asks now, with the panel's explanation behind it
         guest = self.guest
         if guest is None:
             return
@@ -366,22 +382,21 @@ class OnlinePanel:
     def draw_hosting(self, y):
         app, hub = self.app, self.hub
         code, reach = hub.invite()
-        app.text('Invite code (it holds the room\'s key: share it only with your players)', LEFT_X, y, size=20,
-                 color='#bac9da', width=LEFT_W)
-        app.text(code, LEFT_X, y + 26, size=29, width=LEFT_W - 96)
-        app.action('Copy', (LEFT_X + LEFT_W - 86, y + 20, 86, 36), lambda: self.copy(code), name='online:copy')
-        y += 64
-        reach_text = hub.upnp_status or ''
-        if reach == 'network':
-            reach_text = ' '.join((reach_text.rstrip('.') + '.' if reach_text and not reach_text.endswith('…')
-                                   else reach_text, 'For now, this code works on your network.')).strip()
-        y = app.wrapped(reach_text, LEFT_X, y, width=LEFT_W, max_lines=3)
-        y = app.wrapped(f'On your network: {lobby.local_address()}:{hub.port}. If your computer asks, allow '
-                        'Retro Pocket to accept connections.', LEFT_X, y + 4, width=LEFT_W, max_lines=2)
+        app.text('Invite code: send it only to your friends', LEFT_X, y, size=20, color='#bac9da',
+                 width=LEFT_W - 100)
+        app.action('Copy', (LEFT_X + LEFT_W - 86, y - 6, 86, 34), lambda: self.copy(code), name='online:copy')
+        app.text(code, LEFT_X, y + 32, size=29, width=LEFT_W)  # Whole: friends may read it out or type it
+        y += 74
+        status = hub.upnp_status or 'Players on your home network can join with this code.'
+        checking = status.endswith('…')
+        y = app.wrapped(status, LEFT_X, y, width=LEFT_W, max_lines=3,
+                        color='#bac9da' if checking else '#a9ebad' if reach == 'internet' else '#f2d8a7')
+        if MACOS:
+            y = app.wrapped('If your Mac asks whether Retro Pocket may accept incoming connections, choose Allow.',
+                            LEFT_X, y + 4, width=LEFT_W, max_lines=2)
         if self.mode in GUIDES:
             y = app.wrapped(GUIDES[self.mode][0], LEFT_X, y + 8, color='#a9ebad', width=LEFT_W, max_lines=3)
-        if self.mode in netguard.EMULATORS:
-            self.draw_protection(y + 8)
+        self.draw_problem(y + 8)
         state = hub.state()
         notes = list(hub.notes)[-2:]
         for i, note in enumerate(notes):
@@ -400,17 +415,29 @@ class OnlinePanel:
         app.pill('online:visible', label, RIGHT_X + RIGHT_W - app.fonts[20].size(label)[0] - 26, AREA.y + 14,
                  hub.visible, self.toggle_visible)
 
-    def draw_protection(self, y):
-        """How other devices are kept from the host's emulator, and Windows's firewall rule to add."""
+    def draw_problem(self, y):
+        """Anything about the room's network the host should know, and Windows's setup to run again."""
         app, firewall = self.app, self.firewall
-        sealed, text = netguard.describe(self.mode, self.hub.guard(), firewall)
-        offer = not sealed and firewall is not None and firewall.state == 'missing'
-        app.wrapped(text, LEFT_X, y, color='#a9ebad' if sealed else '#f2d8a7',
-                    width=LEFT_W - (118 if offer or (firewall and firewall.busy) else 0), max_lines=3)
-        if firewall is not None and firewall.busy:
-            app.text('Checking…', LEFT_X + LEFT_W - 100, y + 4, size=20, color='#bac9da')
-        elif offer:  # Windows asks the player first
-            app.action('Block it', (LEFT_X + LEFT_W - 106, y - 2, 106, 36), firewall.add, name='online:firewall')
+        issue = netguard.problem(self.mode, self.hub.guard(), firewall)
+        if issue is None:
+            return
+        text, fixable = issue
+        button = fixable and not firewall.busy
+        app.wrapped(text, LEFT_X, y, color='#f2d8a7', width=LEFT_W - (118 if button else 0), max_lines=3)
+        if button:  # Windows asks again
+            app.action('Set up', (LEFT_X + LEFT_W - 106, y - 2, 106, 36), firewall.setup, name='online:setup')
+
+    def draw_preparing(self, y):
+        """Hosting waits for Windows's one-time setup, and says what Windows is about to ask."""
+        app = self.app
+        if self.firewall.state is None and self.firewall.busy and not self.firewall.asked:
+            app.text('Getting ready…', LEFT_X, y, width=LEFT_W, color='#bac9da')
+        else:
+            app.text('One-time setup for online play', LEFT_X, y, size=23, width=LEFT_W)
+            app.wrapped('Windows will ask whether Retro Pocket may make changes to this computer. Choose Yes: '
+                        'it lets friends join the rooms you host, and keeps the games you play together private '
+                        'to the room. Windows asks only this once.', LEFT_X, y + 34, width=LEFT_W, max_lines=6)
+        app.action('Cancel', (LEFT_X, BOTTOM_Y, 130, 40), self.leave, name='online:cancel')
 
     def draw_joining(self, y):
         host, port = self.guest.address

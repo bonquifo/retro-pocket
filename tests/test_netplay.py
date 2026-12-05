@@ -337,7 +337,7 @@ class TestSecurity(unittest.TestCase):
         guest = lobby.Guest(('127.0.0.1', tap.port), 'Guess', SNES, key=room_crypto.new_room_key())
         self.addCleanup(guest.leave)
         self.assertTrue(wait_for(lambda: guest.closed))
-        self.assertIn('check the invite code', guest.error)
+        self.assertEqual(guest.error, lobby.WRONG_CODE)
         self.assertEqual(len(room.hub.state()['members']), 1)
         self.assertEqual(len(tap.from_hub), room_crypto.HUB_HELLO_SIZE)  # Its half of the handshake, nothing more
 
@@ -562,7 +562,7 @@ class TestTunnel(unittest.TestCase):
 
     def test_no_tunnel_on_the_same_computer(self):
         guest = mock.Mock(address=('127.0.0.1', 47630), port=47630, key=None)
-        with mock.patch.object(netguard, 'Guard') as guard:
+        with mock.patch.object(netguard, 'Guard') as guard, mock.patch.dict(netguard.GUEST_PORTS, {'melonds': (netguard.MELONDS_DISCOVERY,)}):  # As on macOS
             settings = lobby.Guest.online_settings.__get__(guest)({'mode': 'melonds', 'slot': 1})
         self.assertEqual((settings['tunnel_port'], settings['connect_address']), (7064, '127.0.0.1'))
         guard.assert_called_once_with((netguard.MELONDS_DISCOVERY,))  # Its melonDS hears announcements there
@@ -571,13 +571,18 @@ class TestTunnel(unittest.TestCase):
     def test_a_guests_guard_outlives_its_tunnel(self):
         guest = lobby.Guest(('192.0.2.7', 47630), 'Guest', SNES, key=room_crypto.new_room_key())
         self.addCleanup(guest.leave)
-        with mock.patch.object(netguard, 'Guard') as guard:
+        with mock.patch.object(netguard, 'Guard') as guard, mock.patch.dict(netguard.GUEST_PORTS, {'melonds': (netguard.MELONDS_DISCOVERY,)}):
             guest.online_settings({'mode': 'melonds', 'slot': 1})
         self.addCleanup(guest._close_tunnel)
         self.assertIs(guest.guard, guard.return_value.start.return_value)
         guard.return_value.start.return_value.close.assert_not_called()
         guest._close_tunnel()
         guard.return_value.start.return_value.close.assert_called_once()
+
+    def test_only_macs_guard_a_guests_emulator(self):
+        """Linux's emulator gets the shim; on Windows the firewall rules cover it, and a guard's sockets
+        could make Windows ask about Retro Pocket in the middle of joining."""
+        self.assertEqual(bool(netguard.GUEST_PORTS), netguard.compat.MACOS)
 
 
 if __name__ == '__main__':

@@ -84,26 +84,58 @@ class TestJoining(unittest.TestCase):
         lobby.Guest.assert_not_called()
         self.assertEqual(self.panel.picked, SAM)
 
-    def test_the_firewall_rule_is_offered_only_when_missing(self):
-        self.assertIsNotNone(self.panel.firewall)
-        hub = self.panel.hub = mock.Mock()
-        hub.guard.return_value = None
-        self.panel.mode = 'dolphin'
+    def drawn_actions(self):
         drawn = []
         self.panel.app.action.side_effect = lambda label, *a, **k: drawn.append(label)
-        for state, offered in (('missing', True), ('on', False), ('off', False), (None, False)):
-            drawn.clear()
-            self.panel.firewall.state = state
-            with mock.patch.object(netguard, 'LINUX', False):
-                self.panel.draw_protection(300)
-            self.assertEqual('Block it' in drawn, offered, state)
+        return drawn
+
+    def test_hosting_waits_for_windows_setup_once(self):
+        firewall = self.panel.firewall
+        firewall.state, firewall.busy = 'missing', False
+        with mock.patch.object(netguard.compat, 'WINDOWS', True), \
+                mock.patch.object(firewall, 'setup') as setup, mock.patch.object(lobby, 'Hub') as hub:
+            self.panel.host()
+            self.assertEqual(self.panel.view, 'preparing')
+            self.panel.update()
+            setup.assert_not_called()  # The player reads what Windows is about to ask first
+            self.panel.preparing -= online_panel.SETUP_PAUSE
+            self.panel.update()
+            setup.assert_called_once()
+            hub.assert_not_called()
+            firewall.asked = True       # Windows asked; whatever the answer, the room opens
+            self.panel.update()
+            hub.assert_called_once()
+            self.assertEqual(self.panel.view, 'hosting')
+
+    def test_hosting_when_all_is_set(self):
+        for state in ('on', 'off', None, 'none'):  # Set up, firewall off, couldn't tell, not Windows
+            self.panel.firewall.state, self.panel.firewall.busy = state, False
+            with mock.patch.object(lobby, 'Hub') as hub:
+                self.panel.host()
+            hub.assert_called_once()
+            self.assertEqual(self.panel.view, 'hosting', state)
+            self.panel.view = 'menu'
+
+    def test_the_room_speaks_up_only_when_windows_said_no(self):
+        hub = self.panel.hub = mock.Mock()
+        hub.guard.return_value = None
+        self.panel.mode = 'lockstep'
+        firewall = self.panel.firewall
+        drawn = self.drawn_actions()
+        with mock.patch.object(netguard.compat, 'WINDOWS', True):
+            for state, asked, offered in (('missing', True, True), ('missing', False, False), ('on', True, False)):
+                drawn.clear()
+                self.panel.app.wrapped.reset_mock()
+                firewall.state, firewall.asked = state, asked
+                self.panel.draw_problem(300)
+                self.assertEqual('Set up' in drawn, offered, state)
+                self.assertEqual(self.panel.app.wrapped.called, offered, state)
 
     def test_a_firewall_problem_is_shown(self):
-        self.panel.firewall.message = 'Windows did not get permission to add the firewall rule'
+        self.panel.firewall.message = "Windows couldn't finish setting up online play (error 1)"
         self.panel.update()
-        self.assertIn('permission', self.panel.message)
+        self.assertIn('setting up', self.panel.message)
         self.assertEqual(self.panel.firewall.message, '')
-
 
 if __name__ == '__main__':
     unittest.main()

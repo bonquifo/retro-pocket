@@ -3,7 +3,8 @@
 One player hosts: their Retro Pocket listens on one TCP port (47630, or the
 next free one) and every message goes through it, so only the host's port
 has to be reachable from the internet. Retro Pocket asks the host's router to
-forward it (UPnP); without that, the host forwards it by hand. Players on
+forward it (UPnP, else NAT-PMP); without that, friends outside the host's network
+can't join, and the room says so in plain words. Players on
 the same network find rooms by themselves (a UDP broadcast on that port).
 Others join with the invite code: the host's address and port (ten letters
 and digits), then the room's key (fifteen more).
@@ -45,11 +46,15 @@ from collections import deque
 import ipaddress
 import json
 import secrets
+import select
 import selectors
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from xml.etree import ElementTree
@@ -71,6 +76,7 @@ TWO_PLAYERS = {'link', 'netpacket'}    # A link cable joins two
 # The host's emulator listens here (UDP)
 TUNNEL_PORTS = {mode: ports[0] for mode, ports in netguard.HOST_PORTS.items()}
 MAX_MEMBERS = 8
+PORT_TRIES = 10  # The room's port is DEFAULT_PORT or one of the next nine (netguard.ROOM_PORTS)
 GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room learns of a member's game
 LOBBY_LIMIT = 64 * 1024
 PING_EVERY = 2.0
@@ -207,9 +213,9 @@ def parse_address(text):
     try:
         port = int(port)
     except ValueError:
-        raise ValueError('That is not an invite code or address') from None
+        raise ValueError("That isn't an invite code: copy the whole code the host sent") from None
     if not host or not 0 < port < 65536 or any(c.isspace() for c in host):
-        raise ValueError('That is not an invite code or address')
+        raise ValueError("That isn't an invite code: copy the whole code the host sent")
     return host, port, None
 
 
@@ -225,10 +231,13 @@ def local_address():
         probe.close()
 
 
-# ----- UPnP: asking the router to forward the room's port --------------------------
+# ----- The router: opening the room's port to the internet ------------------------------------
 
 _SERVICES = ('urn:schemas-upnp-org:service:WANIPConnection:2', 'urn:schemas-upnp-org:service:WANIPConnection:1',
              'urn:schemas-upnp-org:service:WANPPPConnection:1')
+NATPMP_PORT = 5351
+_UPNP_CONFLICT = 718            # ConflictInMappingEntry: that outside port goes to another computer
+_UPNP_SAME_PORTS = 724          # SamePortValuesRequired: no other outside port will do
 
 
 def _soap(url, service, action, arguments, timeout=4):
@@ -242,13 +251,68 @@ def _soap(url, service, action, arguments, timeout=4):
         return response.read(LOBBY_LIMIT).decode('utf-8', 'replace')
 
 
+def _upnp_fault(error):
+    """The UPnP error code in a router's SOAP fault (an HTTP 500), or None."""
+    try:
+        text = error.read(LOBBY_LIMIT).decode('utf-8', 'replace')
+        return int(text.split('errorCode>')[1].split('<')[0])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def default_gateway():
+    """The router this computer reaches the internet through (an IPv4 address on its own network), or None."""
+    found = None
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+
+            class Route(ctypes.Structure):
+                _fields_ = [(name, ctypes.c_uint32) for name in (
+                    'dest', 'mask', 'policy', 'next_hop', 'interface', 'type', 'proto', 'age', 'next_hop_as',
+                    'metric1', 'metric2', 'metric3', 'metric4', 'metric5')]
+            route = Route()
+            outside = struct.unpack('<I', socket.inet_aton('192.0.2.1'))[0]
+            if ctypes.windll.iphlpapi.GetBestRoute(outside, 0, ctypes.byref(route)) == 0:
+                found = socket.inet_ntoa(struct.pack('<I', route.next_hop))
+        elif sys.platform == 'darwin':
+            output = subprocess.run(['/sbin/route', '-n', 'get', 'default'], capture_output=True, text=True,
+                                    timeout=5, stdin=subprocess.DEVNULL).stdout
+            found = next((line.split(':', 1)[1].strip() for line in output.splitlines()
+                          if line.strip().startswith('gateway:')), None)
+        else:
+            with open('/proc/net/route', encoding='ascii') as table:
+                found = route_table_gateway(table.read())
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return None
+    try:
+        return found if found and ipaddress.IPv4Address(found).is_private else None
+    except ValueError:
+        return None
+
+
+def route_table_gateway(table):
+    """The default route's gateway in Linux's /proc/net/route, or None."""
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) > 3 and fields[1] == '00000000' and int(fields[3], 16) & 2:  # RTF_GATEWAY
+            return socket.inet_ntoa(struct.pack('<I', int(fields[2], 16)))
+    return None
+
+
 class PortMapper:
-    """Forwards a port on the router (UPnP IGD); every step is best effort."""
+    """Asks the router to forward the room's port: UPnP IGD, else NAT-PMP. Every step is best effort.
+
+    Some routers only give a mapping for a while: the hub renews it (renew) while the room is open.
+    """
 
     def __init__(self):
         self.control = self.service = None
-        self.mapped = []
-        self.external_ip = None
+        self.method = None          # 'upnp' or 'natpmp', once mapped
+        self.mapped = []            # (method, outside port, this computer's port, protocol)
+        self.external_ip = None     # The router's internet address, if it is one
+        self.external_port = None   # The port friends connect to (the room's own unless that was taken)
+        self.lease = 0              # Seconds a mapping lasts (0: until removed)
 
     def find(self, timeout=2.5):
         search = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
@@ -257,6 +321,12 @@ class PortMapper:
         probe.settimeout(0.5)
         locations = []
         try:
+            # From the network the internet is reached through: with several (WSL, VPNs, a second
+            # adapter), the system may send the search out another one, where no router answers.
+            here = local_address()
+            if here != '127.0.0.1':
+                probe.bind((here, 0))
+                probe.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(here))
             probe.sendto(search, ('239.255.255.250', 1900))
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline and not locations:
@@ -290,32 +360,125 @@ class PortMapper:
         return False
 
     def map(self, port, protocol='TCP', internal_ip=None):
+        """Forward ``port`` on this computer from the router's internet side. True if the router agreed."""
+        if self._upnp(port, protocol, internal_ip or local_address()):
+            self.method = 'upnp'
+        elif self._natpmp(port, protocol):
+            self.method = 'natpmp'
+        else:
+            return False
+        if self.external_ip:
+            try:
+                if not ipaddress.ip_address(self.external_ip).is_global:
+                    self.external_ip = None  # The router is behind another one, or the provider shares an address
+            except ValueError:
+                self.external_ip = None
+        return True
+
+    def renew(self, port, protocol='TCP', internal_ip=None):
+        """Ask again for a mapping that only lasts a while. True if the router still agrees."""
+        if self.method == 'upnp':
+            try:
+                self._add(self.external_port, port, protocol, internal_ip or local_address(), self.lease)
+                return True
+            except OSError:
+                return False
+        if self.method == 'natpmp':
+            return self._natpmp(port, protocol)
+        return False
+
+    # UPnP IGD
+    def _add(self, external, port, protocol, internal, lease):
+        _soap(self.control, self.service, 'AddPortMapping', {
+            'NewRemoteHost': '', 'NewExternalPort': external, 'NewProtocol': protocol, 'NewInternalPort': port,
+            'NewInternalClient': internal, 'NewEnabled': 1, 'NewPortMappingDescription': 'Retro Pocket',
+            'NewLeaseDuration': lease})
+
+    def _upnp(self, port, protocol, internal):
         if self.control is None and not self.find():
             return False
-        try:
-            _soap(self.control, self.service, 'AddPortMapping', {
-                'NewRemoteHost': '', 'NewExternalPort': port, 'NewProtocol': protocol, 'NewInternalPort': port,
-                'NewInternalClient': internal_ip or local_address(), 'NewEnabled': 1,
-                'NewPortMappingDescription': 'Retro Pocket', 'NewLeaseDuration': 0})
-            self.mapped.append((port, protocol))
-            answer = _soap(self.control, self.service, 'GetExternalIPAddress', {})
-            found = answer.split('NewExternalIPAddress>')
-            if len(found) >= 2:
-                address = found[1].split('<')[0].strip()
-                if address and ipaddress.ip_address(address).is_global:
-                    self.external_ip = address
-            return True
-        except (OSError, ValueError):
+        for external in range(port, port + 10):
+            for lease in (0, 3600):  # IGD 2 routers may refuse a mapping that never ends, older ones one that does
+                try:
+                    self._add(external, port, protocol, internal, lease)
+                except urllib.error.HTTPError as error:
+                    fault = _upnp_fault(error)
+                    if fault == _UPNP_SAME_PORTS:
+                        return False
+                    if fault == _UPNP_CONFLICT:
+                        break  # Try the next outside port
+                    continue
+                except OSError:
+                    return False
+                self.mapped.append(('upnp', external, port, protocol))
+                self.external_port, self.lease = external, lease
+                try:
+                    answer = _soap(self.control, self.service, 'GetExternalIPAddress', {})
+                    self.external_ip = answer.split('NewExternalIPAddress>')[1].split('<')[0].strip() or None
+                except (OSError, IndexError):
+                    self.external_ip = None
+                return True
+        return False
+
+    # NAT-PMP (RFC 6886): Apple's routers and many others; PCP routers answer it too
+    def _natpmp(self, port, protocol, lifetime=7200):
+        gateway = default_gateway()
+        if gateway is None:
             return False
+        opcode = 2 if protocol == 'TCP' else 1
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            address = _natpmp_ask(sock, gateway, struct.pack('!BB', 0, 0), 128, 12)
+            if address is None:
+                return False
+            answer = _natpmp_ask(sock, gateway, struct.pack('!BBHHHI', 0, opcode, 0, port,
+                                                            self.external_port or port, lifetime),
+                                 128 + opcode, 16)
+        if answer is None:
+            return False
+        internal, external, granted = struct.unpack('!HHI', answer[8:16])
+        if internal != port or not granted:
+            return False
+        if self.method is None:
+            self.mapped.append(('natpmp', external, port, protocol))
+        self.external_ip = socket.inet_ntoa(address[8:12])
+        self.external_port, self.lease = external, granted
+        return True
 
     def unmap(self):
-        for port, protocol in self.mapped:
+        for method, external, internal, protocol in self.mapped:
             try:
-                _soap(self.control, self.service, 'DeletePortMapping',
-                      {'NewRemoteHost': '', 'NewExternalPort': port, 'NewProtocol': protocol}, timeout=2)
+                if method == 'upnp':
+                    _soap(self.control, self.service, 'DeletePortMapping',
+                          {'NewRemoteHost': '', 'NewExternalPort': external, 'NewProtocol': protocol}, timeout=2)
+                else:
+                    gateway = default_gateway()
+                    if gateway:
+                        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                            _natpmp_ask(sock, gateway, struct.pack('!BBHHHI', 0, 2 if protocol == 'TCP' else 1, 0,
+                                                                   internal, 0, 0),
+                                        130 if protocol == 'TCP' else 129, 16, tries=1)
             except OSError:
                 pass
         self.mapped.clear()
+
+
+def _natpmp_ask(sock, gateway, request, opcode, size, tries=3):
+    """A NAT-PMP answer (``size`` bytes, result 0) from ``gateway``, or None. Waits 0.25 s, then twice as long."""
+    wait = 0.25
+    for _ in range(tries):
+        try:
+            sock.settimeout(wait)
+            sock.sendto(request, (gateway, NATPMP_PORT))
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                data, source = sock.recvfrom(64)
+                if source[0] == gateway and len(data) >= size and data[0] == 0 and data[1] == opcode:
+                    return data if struct.unpack('!H', data[2:4])[0] == 0 else None
+        except socket.timeout:
+            wait *= 2
+        except OSError:
+            return None
+    return None
 
 
 # ----- LAN discovery ---------------------------------------------------------------
@@ -332,16 +495,25 @@ def _nearby(ip):
 def discover(timeout=1.2, port=DEFAULT_PORT):
     """Rooms visible on this network: [{'name', 'game', 'mode', 'address', 'port', 'players', 'members'}].
     Joining one still takes its invite code, which holds its key: a room never tells its key."""
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    probe.settimeout(0.2)
-    targets = {'255.255.255.255', '127.0.0.1'}
-    mine = local_address()
-    if mine != '127.0.0.1':
-        targets.add(str(ipaddress.IPv4Network(f'{mine}/24', strict=False).broadcast_address))
+    probes = []
     found = {}
     try:
-        for target in targets:
+        anywhere = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probes.append(anywhere)
+        anywhere.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sends = [(anywhere, target) for target in ('255.255.255.255', '127.0.0.1')]
+        mine = local_address()
+        if mine != '127.0.0.1':
+            sends.append((anywhere, str(ipaddress.IPv4Network(f'{mine}/24', strict=False).broadcast_address)))
+            try:  # A computer on several networks broadcasts on one of its choosing: this one is sure
+                here = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                probes.append(here)
+                here.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                here.bind((mine, 0))
+                sends.append((here, '255.255.255.255'))
+            except OSError:
+                pass
+        for probe, target in sends:
             for offset in range(3):  # A host on a port after a busy one
                 try:
                     probe.sendto(DISCOVER, (target, port + offset))
@@ -349,24 +521,27 @@ def discover(timeout=1.2, port=DEFAULT_PORT):
                     pass
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            try:
-                data, (address, _) = probe.recvfrom(4096)
-                room = json.loads(data)
-            except (socket.timeout, ValueError, OSError):
-                continue
-            if isinstance(room, dict) and room.get('app') == 'retro-pocket' and _nearby(address):
+            ready, _, _ = select.select(probes, [], [], max(0.0, min(0.2, deadline - time.monotonic())))
+            for probe in ready:
                 try:
-                    entry = {'name': clean_name(room.get('name', '')),
-                             'game': clean_name(room.get('game', ''), ''),
-                             'mode': room.get('mode') if room.get('mode') in (*MODES.values(), 'wfc') else None,
-                             'address': address, 'port': int(room.get('port', 0)),
-                             'players': int(room.get('players', 2)), 'members': int(room.get('members', 1))}
-                except (ValueError, TypeError):
+                    data, (address, _) = probe.recvfrom(4096)
+                    room = json.loads(data)
+                except (ValueError, OSError):
                     continue
-                if 0 < entry['port'] < 65536:
-                    found[(address, entry['port'])] = entry
+                if isinstance(room, dict) and room.get('app') == 'retro-pocket' and _nearby(address):
+                    try:
+                        entry = {'name': clean_name(room.get('name', '')),
+                                 'game': clean_name(room.get('game', ''), ''),
+                                 'mode': room.get('mode') if room.get('mode') in (*MODES.values(), 'wfc') else None,
+                                 'address': address, 'port': int(room.get('port', 0)),
+                                 'players': int(room.get('players', 2)), 'members': int(room.get('members', 1))}
+                    except (ValueError, TypeError):
+                        continue
+                    if 0 < entry['port'] < 65536:
+                        found[(address, entry['port'])] = entry
     finally:
-        probe.close()
+        for probe in probes:
+            probe.close()
     # The same room reached as itself and as this computer: keep one.
     rooms = {}
     for (address, port_), room in found.items():
@@ -419,7 +594,7 @@ class Hub:
         self.closed = False
         self.notes = deque(maxlen=20)  # Things to show the host
         self.upnp = PortMapper() if upnp else None
-        self.upnp_status = 'Asking your router to open the port…' if upnp else ''
+        self.upnp_status = 'Checking whether friends outside your home can join…' if upnp else ''
         self.selector = selectors.DefaultSelector()
         self._wake_r, self._wake_w = socket.socketpair()
         self._wake_r.setblocking(False)
@@ -430,7 +605,7 @@ class Hub:
         # A port free for TCP (the room) and UDP (discovery on its network), else for TCP alone.
         # Windows keeps ranges of UDP ports for Hyper-V and WSL, which TCP may still use.
         last, tcp_only, found = None, None, None
-        for port in range(self.wanted_port, self.wanted_port + 10):
+        for port in range(self.wanted_port, self.wanted_port + PORT_TRIES):
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             if not hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -475,12 +650,19 @@ class Hub:
         ok = self.upnp.map(self.port, 'TCP')
         with self.lock:
             if ok and self.upnp.external_ip:
-                self.upnp_status = 'Your router forwards the port: friends anywhere can join'
+                self.upnp_status = 'Friends anywhere can join with this code.'
             elif ok:
-                self.upnp_status = 'Port forwarded, but your internet address is shared (no direct access)'
+                self.upnp_status = ("Only players on your home network can join: your internet connection "
+                                    "doesn't let others in. Someone else can host instead.")
             else:
-                self.upnp_status = (f'Same network only, unless you forward TCP port {self.port} '
-                                    'on your router to this computer')
+                self.upnp_status = ("Only players on your home network can join: your router didn't let others "
+                                    "in. Someone else can host instead (or turn on UPnP in the router's settings).")
+        while ok and self.upnp.lease and not self.closed:  # A mapping that lasts a while: keep it
+            deadline = time.monotonic() + max(60, self.upnp.lease // 2)
+            while time.monotonic() < deadline and not self.closed:
+                time.sleep(1)
+            if not self.closed:
+                self.upnp.renew(self.port, 'TCP')
 
     def close(self):
         with self.lock:
@@ -500,7 +682,7 @@ class Hub:
         """(invite code, where it works) for this room."""
         external = self.upnp.external_ip if self.upnp else None
         if external:
-            return invite_code(external, self.port, self.key), 'internet'
+            return invite_code(external, self.upnp.external_port or self.port, self.key), 'internet'
         return invite_code(local_address(), self.port, self.key), 'network'
 
     def state(self):
@@ -936,6 +1118,15 @@ class Hub:
 
 # ----- A guest's side ----------------------------------------------------------------
 
+# What a guest is told when a room can't be joined, in words for anyone.
+UNREACHABLE = ("Couldn't reach the room. Check the code and that the room is still open. If it still "
+               "doesn't work, the host's internet may not let friends in: someone else can host instead.")
+OTHER_VERSION = ("That room is on another version of Retro Pocket. Both of you need the newest one: "
+                 "it offers to update when the library opens.")
+WRONG_CODE = "That code doesn't open this room. Check it was copied whole, or ask the host for it again."
+LOST = 'The connection to the room was lost.'
+
+
 class Guest:
     """A guest's link to a room: its state, and the game start when the host starts.
 
@@ -971,12 +1162,12 @@ class Guest:
             return
         try:
             sock = room_crypto.connect(self.address, self.key, timeout=8)
-        except OSError as exc:
-            self.error = f'Could not reach the room ({exc.strerror or exc})'
+        except OSError:
+            self.error = UNREACHABLE
             self.closed = True
             return
-        except ValueError as exc:
-            self.error = f'Could not join: {exc}'
+        except ValueError:
+            self.error = OTHER_VERSION
             self.closed = True
             return
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -992,15 +1183,12 @@ class Guest:
                     break
                 for kind, payload in frames.feed(data):
                     self._message(kind, payload)
-        except socket.timeout:
-            self.error = 'The room stopped answering'
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError):
             if not self.closed:
-                self.error = self.error or f'Connection lost ({exc})'
+                self.error = self.error or LOST
         if not self.error and not self.closed:
             # A room drops a connection whose key is wrong without a word.
-            self.error = ('The host closed the room' if self.connected else
-                          "The room didn't let this computer in: check the invite code")
+            self.error = 'The host closed the room.' if self.connected else WRONG_CODE
         self.closed = True
         self._close_tunnel()
         self._close_front()
@@ -1037,8 +1225,8 @@ class Guest:
         try:
             with self._lock:
                 self.sock.sendall(data)
-        except OSError as exc:
-            self.error = self.error or f'Connection lost ({exc})'
+        except OSError:
+            self.error = self.error or LOST
             self.closed = True
 
     def game_status(self, running, message=''):

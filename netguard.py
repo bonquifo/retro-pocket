@@ -1,21 +1,24 @@
-"""Keeping the emulators' own network play on this computer (rooms carry it between players).
+"""The network side of online play that players shouldn't have to think about.
 
 In Dolphin NetPlay, melonDS's local wireless and Azahar's rooms, the host's emulator
 listens for the other players on every network address, with no password, and has no
 setting to listen on 127.0.0.1 only. In a room its players reach it through Retro
 Pocket, on 127.0.0.1, so nothing else should reach it. While a game runs:
 
-- Windows: a firewall rule, added once with the player's permission
-  (add_firewall_rule), blocks those UDP ports to other devices, for every program.
-  Windows Firewall doesn't filter 127.0.0.1, so the room still gets through.
+- Windows: Windows Firewall rules, added once with the player's permission the first
+  time they host (setup_windows). Other devices can't reach those UDP ports, for any
+  program (Windows Firewall leaves 127.0.0.1 alone, so the room still gets through),
+  and friends reach Retro Pocket's own room ports whatever Windows calls the network,
+  without Windows asking about Retro Pocket. Blocks Windows made for Retro Pocket
+  before (someone chose Cancel when it asked) would beat that, so they go.
 - Linux: net_shim.c, preloaded into the emulator (preload), binds those ports to
   127.0.0.1. /proc/net/udp tells whether it worked.
-- Windows and macOS: guard sockets bound to each of this computer's own addresses on
-  those ports take what other devices send to the computer's address, so the
-  emulator never sees it. Broadcasts reach every socket on a port, the emulator's too:
-  against those only the firewall rule (or Linux's shim) helps. Windows lets a guard
-  and the emulator share a port in either order; macOS only once the emulator has it,
-  so there the guard waits for it.
+- macOS, and Windows without the rules: guard sockets bound to each of this
+  computer's own addresses on those ports take what other devices send to the
+  computer's address, so the emulator never sees it. Broadcasts reach every socket on
+  a port, the emulator's too: against those only the rules (or Linux's shim) help.
+  Windows lets a guard and the emulator share a port in either order; macOS only once
+  the emulator has it, so there the guard waits for it.
 """
 import base64
 import hashlib
@@ -40,7 +43,10 @@ ROOT = Path(__file__).resolve().parent
 DOLPHIN, MELONDS, MELONDS_DISCOVERY, AZAHAR = 2626, 7064, 7063, 24872
 # Where each room type's emulator listens (UDP): the host's, and a guest's (melonDS hears announcements).
 HOST_PORTS = {'dolphin': (DOLPHIN,), 'melonds': (MELONDS, MELONDS_DISCOVERY), 'azahar': (AZAHAR,)}
-GUEST_PORTS = {'melonds': (MELONDS_DISCOVERY,)}
+# A guest's own guard: only macOS needs one (Linux has the shim; on Windows, guard sockets could make
+# Windows ask about Retro Pocket mid-join, and the firewall rules cover it).
+GUEST_PORTS = {'melonds': (MELONDS_DISCOVERY,)} if compat.MACOS else {}
+ROOM_PORTS = (47630, 47639)  # netplay.DEFAULT_PORT and the next nine, which lobby.Hub tries
 ALL_PORTS = (DOLPHIN, MELONDS_DISCOVERY, MELONDS, AZAHAR)
 EMULATORS = {'dolphin': 'Dolphin', 'melonds': 'melonDS', 'azahar': 'Azahar'}
 PORTS_VARIABLE = 'RETRO_POCKET_LOCAL_PORTS'
@@ -178,7 +184,9 @@ class Guard:
         self._closed = threading.Event()
 
     def start(self):
-        if self.ports and self.kind != 'shim':
+        if compat.WINDOWS and _firewall_state == 'on':
+            self.kind = 'firewall'  # The rules keep every other device out: nothing to guard
+        if self.ports and self.kind not in ('shim', 'firewall'):
             if self.kind == 'before':
                 with self._lock:
                     addresses = local_addresses()
@@ -248,6 +256,8 @@ class Guard:
     def state(self):
         """'local' (only this computer can reach the emulator), 'guarded' (other devices can't connect
         the usual way), 'waiting' (the emulator hasn't opened its port yet), 'open' or 'unknown'."""
+        if self.kind == 'firewall':
+            return 'local'
         if self.kind == 'shim':
             seen = [linux_bindings(port) for port in self.ports]
             if any(found is None for found in seen):
@@ -338,10 +348,54 @@ def preload(online, cache):
     return True
 
 
-# ----- Windows: the firewall rule ----------------------------------------------------------
+# ----- Windows: the firewall rules -----------------------------------------------------------
 
 RULE_IN = 'RetroPocket-EmulatorPorts-In'
 RULE_OUT = 'RetroPocket-MelonDSAnnouncements-Out'
+RULE_ROOMS = 'RetroPocket-Rooms-'  # + TCP or UDP + this program's digest: each copy of Retro Pocket has its own
+RULE_EMULATOR = 'RetroPocket-Emulator-'  # + the emulator program's digest
+# The emulators Retro Pocket brings, which run from where they are. A rule naming one keeps Windows from
+# stopping the game to ask about it, and other devices from it on any port. (Azahar runs from a copy
+# in each game's folder, so it has the port rule alone.)
+EMULATOR_PROGRAMS = (Path('dolphin') / 'Dolphin.exe', Path('melonds') / 'melonDS.exe')
+_firewall_state = None             # The last firewall_state(), for guards
+
+
+def program():
+    """The program this process runs as (Windows): what Windows Firewall knows it by. A venv's
+    python.exe starts the real one, which sys.executable doesn't name."""
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetModuleFileNameW(None, buffer, len(buffer))
+    return buffer.value[:length] if length else sys.executable
+
+
+def _digest(path):
+    return hashlib.sha256(str(path).lower().encode('utf-8')).hexdigest()[:12]
+
+
+def _rooms_rule(protocol, path):
+    return f'{RULE_ROOMS}{protocol}-{_digest(path)}'
+
+
+def _emulator_rules(emulators=None):
+    """PowerShell lines adding a rule for each of Retro Pocket's emulators that is here."""
+    lines = []
+    for relative in EMULATOR_PROGRAMS:
+        path = (emulators or compat.EMULATORS) / relative
+        if not path.is_file():
+            continue
+        name = _quoted(RULE_EMULATOR + _digest(path))
+        lines.append(f'Remove-NetFirewallRule -Name {name} -ErrorAction SilentlyContinue')
+        lines.append(f"New-NetFirewallRule -Name {name} -Group 'Retro Pocket' -Direction Inbound -Action Block "
+                     f"-Program {_quoted(path)} -Profile Any -DisplayName "
+                     f"{_quoted(f'Retro Pocket: {path.stem} plays online only through rooms')} | Out-Null")
+    return '\n'.join(lines)
+
+
+def _quoted(text):
+    """A PowerShell string literal."""
+    return "'" + str(text).replace("'", "''") + "'"
 
 
 def _powershell():
@@ -355,28 +409,76 @@ def _encoded(script):
 
 _STATUS_SCRIPT = r'''
 $ErrorActionPreference = 'SilentlyContinue'
-$rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name '%s'
+$rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name %(in)s
 $ports = @()
 if ($rule) { $ports = @(($rule | Get-NetFirewallPortFilter).LocalPort | ForEach-Object { [string]$_ }) }
+$rooms = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name %(tcp)s,%(udp)s |
+           Where-Object { [string]$_.Enabled -eq 'True' -and [string]$_.Action -eq 'Allow' }).Count
+$blocked = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program %(program)s | Get-NetFirewallRule |
+             Where-Object { [string]$_.Enabled -eq 'True' -and [string]$_.Action -eq 'Block' -and
+                            [string]$_.Direction -eq 'Inbound' }).Count
 $active = @(Get-NetConnectionProfile | ForEach-Object { [string]$_.NetworkCategory })
 $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { [string]$_.Name + '=' + [string]$_.Enabled })
 [pscustomobject]@{ enabled = [string]$rule.Enabled; action = [string]$rule.Action; ports = $ports;
-                   active = $active; profiles = $profiles } | ConvertTo-Json -Compress
-''' % RULE_IN
+                   rooms = $rooms; blocked = $blocked; active = $active; profiles = $profiles } | ConvertTo-Json -Compress
+'''
+
+_SETUP_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+$program = %(program)s
+Remove-NetFirewallRule -Name %(in)s,%(out)s,%(tcp)s,%(udp)s -ErrorAction SilentlyContinue
+# Answers to Windows's own question about Retro Pocket ("Cancel", or a network type left unticked)
+# block it, and a block beats any allow.
+Get-NetFirewallApplicationFilter -Program $program -ErrorAction SilentlyContinue | Get-NetFirewallRule |
+  Where-Object { [string]$_.Direction -eq 'Inbound' -and [string]$_.Action -eq 'Block' } | Remove-NetFirewallRule
+New-NetFirewallRule -Name %(tcp)s -Group 'Retro Pocket' -Direction Inbound -Action Allow -Program $program `
+  -Protocol TCP -LocalPort %(rooms)s -Profile Any -DisplayName 'Retro Pocket: friends can join your rooms' `
+  -Description 'Players with your invite code connect to rooms you host on these ports.' | Out-Null
+New-NetFirewallRule -Name %(udp)s -Group 'Retro Pocket' -Direction Inbound -Action Allow -Program $program `
+  -Protocol UDP -LocalPort %(rooms)s -Profile Any -DisplayName 'Retro Pocket: rooms on your network' `
+  -Description 'Retro Pocket on other computers here can list rooms you host (joining still takes the invite code).' | Out-Null
+New-NetFirewallRule -Name %(in)s -Group 'Retro Pocket' -Direction Inbound -Action Block -Protocol UDP `
+  -LocalPort %(ports)s -Profile Any `
+  -DisplayName 'Retro Pocket: emulator network play stays on this computer' `
+  -Description 'Other devices cannot reach Dolphin NetPlay, melonDS or Azahar here: Retro Pocket rooms carry their traffic.' | Out-Null
+New-NetFirewallRule -Name %(out)s -Group 'Retro Pocket' -Direction Outbound -Action Block -Protocol UDP `
+  -RemotePort %(discovery)s -Profile Any `
+  -DisplayName 'Retro Pocket: melonDS games are not announced on the network' `
+  -Description 'melonDS announces the games it hosts to every device on the network; Retro Pocket rooms do not need that.' | Out-Null
+%(emulators)s
+'''
 
 
-def firewall_state():
-    """Windows: 'on' (Windows Firewall blocks the emulators' ports to other devices on the networks
-    this computer is on), 'missing' (no rule yet), 'off' (the firewall is off there) or None."""
+def _script(template, path, emulators=None):
+    return template % {
+        'emulators': _emulator_rules(emulators) if template is _SETUP_SCRIPT else '',
+        'program': _quoted(path), 'in': _quoted(RULE_IN), 'out': _quoted(RULE_OUT),
+        'tcp': _quoted(_rooms_rule('TCP', path)), 'udp': _quoted(_rooms_rule('UDP', path)),
+        'rooms': f'{ROOM_PORTS[0]}-{ROOM_PORTS[1]}', 'ports': ','.join(str(p) for p in ALL_PORTS),
+        'discovery': MELONDS_DISCOVERY}
+
+
+def firewall_state(path=None):
+    """Windows: 'on' (the rules are in place for this copy of Retro Pocket), 'missing' (setup_windows
+    would help), 'off' (Windows Firewall is off on the networks this computer is on: nothing to set
+    up) or None (couldn't tell, or not Windows)."""
+    global _firewall_state
     if not compat.WINDOWS:
         return None
     try:
         result = subprocess.run([str(_powershell()), '-NoProfile', '-NonInteractive', '-EncodedCommand',
-                                 _encoded(_STATUS_SCRIPT)], stdin=subprocess.DEVNULL, capture_output=True,
-                                timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                 _encoded(_script(_STATUS_SCRIPT, path or program()))], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         data = json.loads(result.stdout.decode('utf-8', 'replace') or 'null')
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        data = None
+    _firewall_state = read_state(data)
+    return _firewall_state
+
+
+def read_state(data):
+    """firewall_state's answer from what the status script found."""
     if not isinstance(data, dict):
         return None
     profiles = dict(entry.split('=', 1) for entry in data.get('profiles') or () if '=' in str(entry))
@@ -385,48 +487,39 @@ def firewall_state():
     if any(profiles.get(name) != 'True' for name in active):
         return 'off'
     ports = {str(port) for port in data.get('ports') or ()}
-    if data.get('enabled') == 'True' and data.get('action') == 'Block' and \
-            {str(port) for port in ALL_PORTS} <= ports:
-        return 'on'
-    return 'missing'
+    emulators = (data.get('enabled') == 'True' and data.get('action') == 'Block'
+                 and {str(port) for port in ALL_PORTS} <= ports)
+    rooms = data.get('rooms') == 2 and not data.get('blocked')
+    return 'on' if emulators and rooms else 'missing'
 
 
-_ADD_SCRIPT = r'''
-$ErrorActionPreference = 'Stop'
-Remove-NetFirewallRule -Name '%(in)s','%(out)s' -ErrorAction SilentlyContinue
-New-NetFirewallRule -Name '%(in)s' -Group 'Retro Pocket' -Direction Inbound -Action Block -Protocol UDP `
-  -LocalPort %(ports)s -Profile Any `
-  -DisplayName 'Retro Pocket: emulator network play stays on this computer' `
-  -Description 'Other devices cannot reach Dolphin NetPlay, melonDS or Azahar here: Retro Pocket rooms carry their traffic.' | Out-Null
-New-NetFirewallRule -Name '%(out)s' -Group 'Retro Pocket' -Direction Outbound -Action Block -Protocol UDP `
-  -RemotePort %(discovery)d -Profile Any `
-  -DisplayName 'Retro Pocket: melonDS games are not announced on the network' `
-  -Description 'melonDS announces the games it hosts to every device on the network; Retro Pocket rooms do not need that.' | Out-Null
-''' % {'in': RULE_IN, 'out': RULE_OUT, 'ports': ','.join(str(p) for p in ALL_PORTS), 'discovery': MELONDS_DISCOVERY}
+DECLINED = "Windows wasn't allowed to set up online play"
 
 
-def add_firewall_rule(timeout=120):
-    """Windows: add the rule (Windows asks the player for permission). Returns None when done, else
-    what went wrong, for the player."""
+def setup_windows(path=None, timeout=120):
+    """Windows: add the rules (Windows asks the player for permission first). Returns None when done,
+    else what went wrong, for the player."""
     import _win32
-    parameters = f'-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {_encoded(_ADD_SCRIPT)}'
+    parameters = ('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand '
+                  + _encoded(_script(_SETUP_SCRIPT, path or program())))
     try:
         code = _win32.run_elevated(_powershell(), parameters, timeout)
     except OSError as exc:
-        return f'Could not add the firewall rule ({exc})'
+        return f"Windows couldn't finish setting up online play ({exc})"
     if code is None:
-        return 'Windows did not get permission to add the firewall rule'
+        return DECLINED
     if code != 0:
-        return f'Could not add the firewall rule (PowerShell exited with {code})'
+        return f"Windows couldn't finish setting up online play (error {code})"
     return None
 
 
 class Firewall:
-    """The firewall rule's state, looked up in the background (it takes a second or two)."""
+    """Windows Firewall's part, looked up in the background (it takes a second or two)."""
 
     def __init__(self):
         self.state = None if compat.WINDOWS else 'none'
         self.busy = False
+        self.asked = False      # Setup has run, or been turned down, while this panel was open
         self.message = ''
 
     def refresh(self):
@@ -441,18 +534,24 @@ class Firewall:
         finally:
             self.busy = False
 
-    def add(self):
+    def needed(self):
+        """Whether setting up would help: Windows, and the rules aren't all there."""
+        return compat.WINDOWS and self.state == 'missing'
+
+    def setup(self):
         if not compat.WINDOWS or self.busy:
             return
         self.busy = True
+        self.asked = True
 
         def work():
             try:
-                self.message = add_firewall_rule() or ''
+                problem = setup_windows()
+                self.message = '' if problem in (None, DECLINED) else problem  # A no shows in the room
                 self.state = firewall_state()
             finally:
                 self.busy = False
-        threading.Thread(target=work, name='netguard-firewall-add', daemon=True).start()
+        threading.Thread(target=work, name='netguard-firewall-setup', daemon=True).start()
 
 
 def shim_available():
@@ -461,27 +560,17 @@ def shim_available():
         _prebuilt() is not None or any(c.is_file() and os.access(c, os.X_OK) for c in _COMPILERS))
 
 
-def describe(mode, guard, firewall):
-    """(airtight, text): how this computer keeps other devices from ``mode``'s emulator, for the
-    room's host. ``guard`` is the running game's (None before one starts); ``firewall`` Windows's."""
+def problem(mode, guard, firewall):
+    """What the host should know about how reachable and private their room is: (text, whether
+    setting Windows up would fix it), or None. Silent when all is well, and about what only a
+    determined device on the same network could still do (macOS's guards, Windows's before setup)."""
+    if firewall is not None and firewall.needed() and firewall.asked:
+        return ("Windows didn't let Retro Pocket set up online play, so friends may not be able to "
+                'join this room.', True)
     emulator = EMULATORS.get(mode)
     if emulator is None:
-        return True, ''
+        return None
     state = guard.state() if guard is not None else None
-    if LINUX:
-        if state == 'open' or (state is None and not shim_available()):
-            return False, (f"Other devices on your network can reach {emulator} here: Retro Pocket "
-                           "couldn't keep it on this computer" + ('.' if state else ' (it needs a C compiler).'))
-        if state == 'unknown':
-            return False, f"Retro Pocket can't tell whether other devices can reach {emulator} here."
-        return True, f"{emulator} listens on this computer only: other devices can't reach it."
-    if firewall is not None and firewall.state == 'on':
-        return True, f"Windows Firewall keeps other devices from reaching {emulator} here."
-    if state == 'open':
-        return False, f"Other devices on your network could reach {emulator}: Retro Pocket couldn't guard it."
-    text = f"Other devices can't reach {emulator} the usual way, but someone on your network still could."
-    if firewall is not None and firewall.state == 'off':
-        text += ' Windows Firewall is off.'
-    elif firewall is not None and firewall.state == 'missing':
-        text += ' A firewall rule stops that.'
-    return False, text
+    if state == 'open' or (LINUX and state is None and not shim_available()):
+        return f'Other devices on your network could connect to {emulator} while you play.', False
+    return None
