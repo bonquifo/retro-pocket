@@ -127,7 +127,7 @@ Emulators installed by `setup.cmd`: the libretro buildbot's mGBA core (GBA saves
 
 ## Every owned game (2026-12-05, Windows 11, `tests/smoke_windows.py`)
 
-All 46 of the owner's playable dumps were started through Play's own path: 11 GB/GBC/GBA Pokémon (mGBA), NES and SNES (Mesen, Snes9x), 17 DS (melonDS), 4 N64 (Mupen64Plus), 8 3DS (Azahar), GameCube and Wii (Dolphin) and Wii U (Cemu). Every window appeared within 7 s, every game was still running after its boot time and showed its own picture, and every emulator closed cleanly (Azahar asks to confirm, so the 3DS games were force closed). The DS Pokémon games that showed a black screen at 10 s were in a fade between intro scenes: captured over 30 s, Black, HeartGold and Platinum played their intros at full speed. The Switch dump stops before launch with "No Nintendo Switch emulator is installed…", as no Switch emulator is installed here.
+All 46 of the owner's playable dumps were started through Play's own path: 11 GB/GBC/GBA Pokémon (mGBA), NES and SNES (Mesen, Snes9x), 16 DS (melonDS), 4 N64 (Mupen64Plus), 8 3DS (Azahar), GameCube and Wii (Dolphin) and Wii U (Cemu). Every window appeared within 7 s, every game was still running after its boot time and showed its own picture, and every emulator closed cleanly (Azahar asks to confirm, so the 3DS games were force closed). The DS Pokémon games that showed a black screen at 10 s were in a fade between intro scenes: captured over 30 s, Black, HeartGold and Platinum played their intros at full speed. The Switch dump stops before launch with "No Nintendo Switch emulator is installed…", as no Switch emulator is installed here.
 
 ## Online play (2026-12-04, Windows 11, every player on this PC, the owner's dumps read in place)
 
