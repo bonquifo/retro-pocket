@@ -155,6 +155,8 @@ def main():
     if not compat.WINDOWS:
         print('This smoke test is for Windows; see smoke_real.py for X11.', file=sys.stderr)
         return 2
+    # Titles and save paths aren't all in the console's code page (redirected output is cp1252).
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # Per-monitor v2: real pixel sizes
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)

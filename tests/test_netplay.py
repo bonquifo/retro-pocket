@@ -183,6 +183,22 @@ class TestRoom(unittest.TestCase):
         self.assertTrue(wait_for(lambda: room.guests[0].closed))
         self.assertEqual(room.guests[0].error, 'The host closed the room')
 
+    def test_input_delay_follows_the_slowest_ping(self):
+        def delay(game, guests, rtt):
+            room = Room(self, game, guests=guests)
+            with room.hub.lock:
+                for member in room.hub.members.values():
+                    member['rtt'] = 0 if member.get('host') else rtt
+            settings = room.start()
+            room.hub.close()
+            self.assertEqual(len({s['delay'] for s in settings}), 1)
+            return settings[0]['delay']
+        four = dict(SNES, players=4)
+        self.assertEqual(delay(SNES, 1, 0), 2)         # One network: as little as the game allows
+        self.assertEqual(delay(SNES, 1, 0.1), 5)       # Half a 100 ms round trip is 3 frames, plus 2
+        self.assertEqual(delay(four, 2, 0.1), 8)       # Guest to guest goes through the host: a whole round trip
+        self.assertEqual(delay(four, 2, 1.0), 10)      # Capped: a slow link slows the game rather than lagging more
+
     def test_a_different_game_cannot_play(self):
         room = Room(self, SNES, guest_game=dict(SNES, id='snes-other', title='Other'))
         self.assertIn('pick it', room.hub.state()['members'][1]['problem'])

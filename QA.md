@@ -125,6 +125,10 @@ Emulators installed by `setup.cmd`: the libretro buildbot's mGBA core (GBA saves
 | Found and handled | Windows DeSmuME ignores the settings folder beside it when its program is under `%TEMP%` (it uses `%LOCALAPPDATA%\DeSmuME`); Retro Pocket's data folder is outside `%TEMP%`, and a launch-log warning covers `--data-dir` there. DeSmuME's default 1× window was too small on a 4K display, so each game's settings start at 2×. |
 | Not tested on Windows | Keyboard and gamepad input inside DeSmuME, Mupen64Plus and Azahar (their key settings use the same formats as on Linux, where they were verified); in-game saving beyond the files created at boot; Dolphin and PokeMini (not installed, no dumps); the X11 smoke scripts (`smoke_*.py`, `x11_mgba_smoke.py`), which are Linux only. |
 
+## Every owned game (2026-12-05, Windows 11, `tests/smoke_windows.py`)
+
+All 46 of the owner's playable dumps were started through Play's own path: 11 GB/GBC/GBA Pokémon (mGBA), NES and SNES (Mesen, Snes9x), 17 DS (melonDS), 4 N64 (Mupen64Plus), 8 3DS (Azahar), GameCube and Wii (Dolphin) and Wii U (Cemu). Every window appeared within 7 s, every game was still running after its boot time and showed its own picture, and every emulator closed cleanly (Azahar asks to confirm, so the 3DS games were force closed). The DS Pokémon games that showed a black screen at 10 s were in a fade between intro scenes: captured over 30 s, Black, HeartGold and Platinum played their intros at full speed. The Switch dump stops before launch with "No Nintendo Switch emulator is installed…", as no Switch emulator is installed here.
+
 ## Online play (2026-12-04, Windows 11, every player on this PC, the owner's dumps read in place)
 
 Each "computer" was a separate Retro Pocket data folder and process; the room ran on 127.0.0.1.
