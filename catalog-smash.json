@@ -1,0 +1,102 @@
+[
+  {
+    "id": "n64-super-smash-bros",
+    "title": "Super Smash Bros.",
+    "series": "Smash Bros.",
+    "platform": "N64",
+    "year": 1999,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 16777216,
+        "sha1": "e2929e10fccc0aa84e5776227e798abc07cedabf"
+      },
+      {
+        "label": "Europe (En,Fr,De)",
+        "size": 33554432,
+        "sha1": "6ee8a41fef66280ce3e3f0984d00b96079442fb9"
+      },
+      {
+        "label": "Australia",
+        "size": 16777216,
+        "sha1": "a9bf83fe73361e8d042c33ed48b3851d7d46712c"
+      }
+    ]
+  },
+  {
+    "id": "gcn-smash-melee",
+    "title": "Super Smash Bros. Melee",
+    "series": "Smash Bros.",
+    "platform": "GCN",
+    "year": 2001,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA (En,Ja) (Rev 2) (NKit)",
+        "size": 1430679552,
+        "sha1": "6e83240872d47cd080a28dea7b8907140c44bef5"
+      },
+      {
+        "label": "USA (En,Ja)",
+        "size": 1459978240,
+        "sha1": "5ab1553a941307bb949020fd582b68aabebecb30"
+      },
+      {
+        "label": "USA (En,Ja) (Rev 1)",
+        "size": 1459978240,
+        "sha1": "5ecab83cd72c0ff515d750280f92713f19fa46f1"
+      },
+      {
+        "label": "USA (En,Ja) (Rev 2)",
+        "size": 1459978240,
+        "sha1": "d4e70c064cc714ba8400a849cf299dbd1aa326fc"
+      },
+      {
+        "label": "Europe, Australia (En,Fr,De,Es,It)",
+        "size": 1459978240,
+        "sha1": "d0a925866379c546ceb739eeb780d011383cb07c"
+      }
+    ]
+  },
+  {
+    "id": "wii-smash-brawl",
+    "title": "Super Smash Bros. Brawl",
+    "series": "Smash Bros.",
+    "platform": "Wii",
+    "year": 2008,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA (Rev 2) (RVZ)",
+        "size": 5952572196,
+        "sha1": "6b881faac9a62a831f4d5f19ce9445517ccac942"
+      },
+      {
+        "label": "USA (Rev 1)",
+        "size": 8511160320,
+        "sha1": "0e95949ac585f357e79fcd34b20670b5dca97ac2"
+      },
+      {
+        "label": "USA, Canada (Rev 2)",
+        "size": 8511160320,
+        "sha1": "59432f150bf6b871ab378bb5b28e92005e0862f6"
+      }
+    ]
+  },
+  {
+    "id": "wiiu-smash",
+    "title": "Super Smash Bros. for Wii U",
+    "series": "Smash Bros.",
+    "platform": "Wii U",
+    "year": 2014,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA (En,Fr,Es) (Rev 9) (WUA)",
+        "size": 12010265710,
+        "sha1": "a243b2c5665c9e48c50c05df0cccc40d99b39fc3"
+      }
+    ]
+  }
+]

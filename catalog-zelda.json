@@ -1,0 +1,117 @@
+[
+  {
+    "id": "snes-zelda-link-to-the-past",
+    "title": "The Legend of Zelda: A Link to the Past",
+    "series": "Zelda",
+    "platform": "SNES",
+    "year": 1991,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 1048576,
+        "sha1": "6d4f10a8b10e10dbe624cb23cf03b88bb8252973"
+      },
+      {
+        "label": "Europe",
+        "size": 1048576,
+        "sha1": "7c073a222569b9b8e8ca5fcb5dfec3b5e31da895"
+      },
+      {
+        "label": "Canada (Fr)",
+        "size": 1048576,
+        "sha1": "c1c6c7f76fff936c534ff11f87a54162fc0aa100"
+      },
+      {
+        "label": "France",
+        "size": 1048576,
+        "sha1": "229364a1b92a05167cd38609b1aa98f7041987cc"
+      }
+    ]
+  },
+  {
+    "id": "n64-zelda-ocarina-of-time",
+    "title": "The Legend of Zelda: Ocarina of Time",
+    "series": "Zelda",
+    "platform": "N64",
+    "year": 1998,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 33554432,
+        "sha1": "ad69c91157f6705e8ab06c79fe08aad47bb57ba7"
+      },
+      {
+        "label": "USA (Rev 1)",
+        "size": 33554432,
+        "sha1": "d3ecb253776cd847a5aa63d859d8c89a2f37b364"
+      },
+      {
+        "label": "USA (Rev 2)",
+        "size": 33554432,
+        "sha1": "41b3bdc48d98c48529219919015a1af22f5057c2"
+      },
+      {
+        "label": "Europe (En,Fr,De)",
+        "size": 33554432,
+        "sha1": "328a1f1beba30ce5e178f031662019eb32c5f3b5"
+      },
+      {
+        "label": "Europe (En,Fr,De) (Rev 1)",
+        "size": 33554432,
+        "sha1": "cfbb98d392e4a9d39da8285d10cbef3974c2f012"
+      }
+    ]
+  },
+  {
+    "id": "n64-zelda-majoras-mask",
+    "title": "The Legend of Zelda: Majora's Mask",
+    "series": "Zelda",
+    "platform": "N64",
+    "year": 2000,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 33554432,
+        "sha1": "d6133ace5afaa0882cf214cf88daba39e266c078"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es)",
+        "size": 33554432,
+        "sha1": "c04599cdafee1c84a7af9a71df68f139179ada84"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es) (Rev 1)",
+        "size": 33554432,
+        "sha1": "bb4e4757d10727c7584c59c1f2e5f44196e9c293"
+      }
+    ]
+  },
+  {
+    "id": "3ds-zelda-link-between-worlds",
+    "title": "The Legend of Zelda: A Link Between Worlds",
+    "series": "Zelda",
+    "platform": "3DS",
+    "year": 2013,
+    "variants": [
+      {
+        "label": "USA (En,Fr,Es) (decrypted dump)",
+        "size": 1073741824,
+        "sha1": "37b52eb539efd8947f8df9b6bb084315997f6d49"
+      }
+    ]
+  },
+  {
+    "id": "switch-zelda-breath-of-the-wild",
+    "title": "The Legend of Zelda: Breath of the Wild",
+    "series": "Zelda",
+    "platform": "Switch",
+    "year": 2017,
+    "variants": [
+      {
+        "label": "USA v1.0.0 (NSP)",
+        "size": 14476288345,
+        "sha1": "f82c3259575e4f1f2cb1c4d4a09b0f76703ee23b"
+      }
+    ]
+  }
+]

@@ -1,5 +1,6 @@
 """Worker process: isolate native emulator crashes from the catalogue."""
 import argparse
+import json
 from pathlib import Path
 import signal
 import shutil
@@ -35,7 +36,42 @@ def cleanup_stale_snapshots(saves):
             print(f'Could not clean abandoned launch files: {exc}', file=sys.stderr)
 
 
-def run_game(library, game_id, core=None):
+# Systems the built-in player runs (handheld_player.py), with the core each uses.
+BUILT_IN = {'GB': 'mgba', 'GBC': 'mgba', 'GBA': 'mgba', 'NES': 'mesen', 'SNES': 'snes9x'}
+LINK_CORES = {'GB': 'gambatte', 'GBC': 'gambatte', 'GBA': 'gpsp'}
+
+
+def built_in_player(stage, core_path, saves, game, platform, online=None):
+    argv = [sys.executable, '-u', ROOT / 'handheld_player.py', stage, core_path, saves, game['title'],
+            '--platform', platform]
+    if online:
+        argv += ['--online', json.dumps(online)]
+    return compat.popen(argv)
+
+
+def _n64_built_in(online):
+    """Nintendo 64 games run in the built-in player online, or when no N64 emulator is installed."""
+    if online:
+        return True
+    from n64 import _find_executable
+    try:
+        _find_executable()
+        return False
+    except FileNotFoundError:
+        from core import locate_core
+        try:
+            locate_core(name='parallel_n64')
+            return True
+        except FileNotFoundError:
+            return False  # n64.launch() then says what to install
+
+
+def _online(online):
+    """Online play settings for a backend, only when there are some (solo launches stay as they were)."""
+    return {'online': online} if online else {}
+
+
+def run_game(library, game_id, core=None, online=None):
     game = next((g for g in library.games if g['id'] == game_id), None)
     if game is None:
         raise ValueError('Game is not in the catalogue')
@@ -58,15 +94,20 @@ def run_game(library, game_id, core=None):
         # emulator gets a hard link to the checked file (a streamed copy only
         # across filesystems), so no launch path holds or copies the image.
         if platform in {'NDS', 'N64', 'Mini'}:
-            if platform == 'NDS':
-                from ds import launch
-            elif platform == 'N64':
-                from n64 import launch
-            else:
-                from mini import launch
             # These emulators name save files after the ROM: keep a stable name.
             placed = library.place(game, saves.resolve() / library.staged_name(game))
-            process = launch(placed, game_id, saves)
+            if platform == 'N64' and _n64_built_in(online):
+                from core import locate_core  # Avoids loading pygame in the worker
+                process = built_in_player(placed, locate_core(name='parallel_n64'), saves, game, platform, online)
+            elif platform == 'NDS':
+                from ds import launch
+                process = launch(placed, game_id, saves, **_online(online))
+            elif platform == 'N64':
+                from n64 import launch
+                process = launch(placed, game_id, saves)
+            else:
+                from mini import launch
+                process = launch(placed, game_id, saves)
         else:
             # Per-launch snapshot link: the emulator keeps the verified file
             # even if the original is renamed or replaced while it runs.
@@ -78,16 +119,22 @@ def run_game(library, game_id, core=None):
                 directory = Path(temporary)
                 (directory / '.owner').write_text(str(compat.launch_owner()), encoding='ascii')
                 stage = library.place(game, directory / library.staged_name(game))
-                if platform in {'GB', 'GBC', 'GBA'}:
+                if platform in BUILT_IN:
                     from core import locate_core  # Avoids loading pygame in the worker
-                    process = compat.popen([sys.executable, '-u', ROOT / 'handheld_player.py',
-                                            stage, locate_core(core), saves, game['title'],
-                                            '--platform', platform])
+                    name = LINK_CORES[platform] if online and platform in LINK_CORES else BUILT_IN[platform]
+                    path = locate_core(core if name == 'mgba' else None, name=name)
+                    process = built_in_player(stage, path, saves, game, platform, online)
                 elif platform in {'GCN', 'Wii'}:
                     from dolphin_backend import launch
-                    process = launch(stage, game_id, saves)
+                    process = launch(stage, game_id, saves, **_online(online))
                 elif platform == '3DS':
                     from azahar_backend import launch
+                    process = launch(stage, game_id, saves, **_online(online))
+                elif platform == 'Wii U':
+                    from cemu_backend import launch
+                    process = launch(stage, game_id, saves)
+                elif platform == 'Switch':
+                    from switch_backend import launch
                     process = launch(stage, game_id, saves)
                 else:
                     raise ValueError(f'No launch integration for {platform}')
@@ -114,10 +161,12 @@ def main():
     parser.add_argument('--data-dir', type=Path, required=True)
     parser.add_argument('--core')
     parser.add_argument('--rom-dir', type=Path)
+    parser.add_argument('--online', help='online play settings from the lobby (JSON)')
     parser.add_argument('game')
     args = parser.parse_args()
     try:
-        return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core)
+        online = json.loads(args.online) if args.online else None
+        return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core, online)
     except Exception as exc:
         traceback.print_exc()
         print(f'RETRO_POCKET_ERROR: {exc}', file=sys.stderr)

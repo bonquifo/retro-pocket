@@ -8,7 +8,10 @@ libretro-thumbnails repository at a pinned commit, downloads that file once
 and records its size and SHA-256. Retro Pocket then downloads exactly those
 bytes at runtime and rejects anything else.
 
-Usage: python3 tools/build_cover_index.py WORK_DIR
+Usage: python3 tools/build_cover_index.py WORK_DIR [--refresh]
+
+Entries already in covers-index.json are kept as they are, so adding games
+fetches only theirs; --refresh re-pins and re-fetches every cover.
 """
 import hashlib
 import json
@@ -30,9 +33,13 @@ SYSTEMS = {  # platform: (libretro-thumbnails repository, DAT path or None)
     'GBA': ('Nintendo_-_Game_Boy_Advance', 'no-intro/Nintendo - Game Boy Advance.dat'),
     'NDS': ('Nintendo_-_Nintendo_DS', 'no-intro/Nintendo - Nintendo DS.dat'),
     '3DS': ('Nintendo_-_Nintendo_3DS', None),  # Catalogued 3DS bytes are decrypted dumps; match by title.
+    'NES': ('Nintendo_-_Nintendo_Entertainment_System', 'no-intro/Nintendo - Nintendo Entertainment System.dat'),
+    'SNES': ('Nintendo_-_Super_Nintendo_Entertainment_System',
+             'no-intro/Nintendo - Super Nintendo Entertainment System.dat'),
     'N64': ('Nintendo_-_Nintendo_64', 'no-intro/Nintendo - Nintendo 64.dat'),
     'GCN': ('Nintendo_-_GameCube', 'redump/Nintendo - GameCube.dat'),
     'Wii': ('Nintendo_-_Wii', 'redump/Nintendo - Wii.dat'),
+    'Wii U': ('Nintendo_-_Wii_U', None),  # Catalogued as .wua archives; match by title.
     'Mini': ('Nintendo_-_Pokemon_Mini', 'no-intro/Nintendo - Pokemon Mini.dat'),
 }
 UA = {'User-Agent': 'retro-pocket-cover-index'}
@@ -68,15 +75,28 @@ def ascii_fold(text):
     return ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
 
 
-def main(work):
+def title_stems(title):
+    """Names a release may be filed under: "The Legend of Zelda: X" is "Legend of Zelda, The - X"."""
+    stem = ascii_fold(title).replace(':', ' -')
+    stems = [stem]
+    if stem.startswith('The '):
+        head, dash, tail = stem[4:].partition(' - ')
+        stems.append(f'{head}, The{dash}{tail}')
+    return stems
+
+
+def main(work, refresh=False):
     work = Path(work)
     (work / 'art').mkdir(parents=True, exist_ok=True)
     library = Library(root=work / 'library')
+    out = ROOT / 'covers-index.json'
     index = {'source': 'https://github.com/libretro-thumbnails', 'covers': {}}
+    if not refresh and out.is_file():
+        index = json.loads(out.read_text(encoding='utf-8'))
     pinned, listings, dats = {}, {}, {}
     for game in library.games:
         # Catalogue-only titles get art too, matched by title, when their system has a repository.
-        if game['platform'] not in SYSTEMS:
+        if game['platform'] not in SYSTEMS or game['id'] in index['covers']:
             continue
         repo, dat = SYSTEMS[game['platform']]
         if repo not in pinned:
@@ -91,8 +111,8 @@ def main(work):
                       if dat and v.get('sha1', '').lower() in dats[dat]]
         if not candidates:
             # Match by title: "Pokémon X" -> "Pokemon X (USA)...", USA releases first.
-            stem = ascii_fold(game['title']).replace(':', ' -')
-            matches = sorted((p[:-4] for p in listings[repo] if p.startswith(stem + ' (')),
+            stems = title_stems(game['title'])
+            matches = sorted((p[:-4] for p in listings[repo] if any(p.startswith(s + ' (') for s in stems)),
                              key=lambda n: ('(USA' not in n, '(Demo' in n or 'Kiosk' in n, n))
             candidates = matches
         chosen = next((c for c in candidates if thumbnail_name(c) in listings[repo]), None)
@@ -115,10 +135,10 @@ def main(work):
         index['covers'][game['id']] = {'url': url, 'size': len(data),
                                        'sha256': hashlib.sha256(data).hexdigest(), 'release': chosen}
         print(f"{game['id']}: {chosen} ({len(data)} bytes)")
-    out = ROOT / 'covers-index.json'
-    out.write_text(json.dumps(index, indent=1, ensure_ascii=False) + '\n')
+    with open(out, 'w', encoding='utf-8', newline='\n') as output:
+        output.write(json.dumps(index, indent=1, ensure_ascii=False) + '\n')
     print(f'wrote {out} with {len(index["covers"])} covers')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    main(sys.argv[1], refresh='--refresh' in sys.argv[2:])

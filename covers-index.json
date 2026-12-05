@@ -480,6 +480,120 @@
    "size": 192619,
    "sha256": "9217a55185c2037ce8e0bc1c2bdd4fe5e8141d878f31de78aa35666280c9c6ef",
    "release": "Detective Pikachu (USA)"
+  },
+  "nes-kirbys-adventure": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/29607117d7dd3a0d42273dc5599ad5982cf5eb91/Named_Boxarts/Kirby%27s%20Adventure%20%28USA%29.png",
+   "size": 308717,
+   "sha256": "cd449ee183cfa05ec6d74381a11fa39aeea631bf9bb85d3e8078fbe75030546e",
+   "release": "Kirby's Adventure (USA)"
+  },
+  "nds-kirby-squeak-squad": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Kirby%20-%20Squeak%20Squad%20%28USA%29.png",
+   "size": 349034,
+   "sha256": "eebcf651f0d51aca34c7f2d2c41d9dacbf7820dbedff9455013a6d2d983277c1",
+   "release": "Kirby - Squeak Squad (USA)"
+  },
+  "nds-kirby-super-star-ultra": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Kirby%20Super%20Star%20Ultra%20%28USA%29.png",
+   "size": 356283,
+   "sha256": "499c7a078b1a1476461910c2afac480347b9f15bd436ce0d7888ab4fe530566f",
+   "release": "Kirby Super Star Ultra (USA)"
+  },
+  "nds-kirby-mass-attack": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Kirby%20Mass%20Attack%20%28USA%29%20%28En%2CFr%2CEs%29.png",
+   "size": 462305,
+   "sha256": "d34d39b699dc79f34734ec00d07e6f1d69b6e0c74e652baa9dae5cfd134babdb",
+   "release": "Kirby Mass Attack (USA) (En,Fr,Es)"
+  },
+  "gcn-kirby-air-ride": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_GameCube/c0e778f3242811f31f4815ff2807022c1c5ac7bd/Named_Boxarts/Kirby%20Air%20Ride%20%28USA%29.png",
+   "size": 619521,
+   "sha256": "30b2aade1ea23eb1b5ff1ca0244946ecc92cba759e61b681cfdd075a012f0d2a",
+   "release": "Kirby Air Ride (USA)"
+  },
+  "snes-super-mario-world": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/3298e21ecddfba90a589180f81ea242d2a90d7bb/Named_Boxarts/Super%20Mario%20World%20%28USA%29.png",
+   "size": 301072,
+   "sha256": "8c2bb5b52df24943e057efed073646fb9d3658348800602d23430dfd02812193",
+   "release": "Super Mario World (USA)"
+  },
+  "nds-new-super-mario-bros": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/New%20Super%20Mario%20Bros.%20%28USA%2C%20Australia%29.png",
+   "size": 429581,
+   "sha256": "6f0149d57502a10292bb9334997ab2b217d2b75a51caef9cccd65c5861ed764b",
+   "release": "New Super Mario Bros. (USA, Australia)"
+  },
+  "nds-mario-kart-ds": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Mario%20Kart%20DS%20%28USA%2C%20Australia%29%20%28En%2CFr%2CDe%2CEs%2CIt%29.png",
+   "size": 274500,
+   "sha256": "821d22a7de5592152e8fcf82e0ff1dd1fdc049758de00db29c88e1099f9d4b80",
+   "release": "Mario Kart DS (USA, Australia) (En,Fr,De,Es,It)"
+  },
+  "nds-mario-party-ds": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Mario%20Party%20DS%20%28USA%29.png",
+   "size": 445763,
+   "sha256": "08cfb7fd2e30f8bc6f8faa4fc7fac9fcba00e53911ff1a41a2551c6ea740cd05",
+   "release": "Mario Party DS (USA)"
+  },
+  "nds-mario-sonic-olympics": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/a119dcab8fa04c9974b9c229eda824318d923322/Named_Boxarts/Mario%20_%20Sonic%20at%20the%20Olympic%20Games%20%28USA%29%20%28En%2CFr%2CDe%2CEs%2CIt%29.png",
+   "size": 137556,
+   "sha256": "9fba350e6de2e31fc0c6fe834577e46fca5590fc9b8ea74209dbd41dbf57e81a",
+   "release": "Mario & Sonic at the Olympic Games (USA) (En,Fr,De,Es,It)"
+  },
+  "n64-super-smash-bros": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/ff0badea277f2d2d15e9008b04f1a0fd6abc40a3/Named_Boxarts/Super%20Smash%20Bros.%20%28USA%29.png",
+   "size": 359252,
+   "sha256": "18fb1a8d06df71dd11c749cf4d054bc91dc0d81bcfcf053d640b6eb1c1298fe9",
+   "release": "Super Smash Bros. (USA)"
+  },
+  "gcn-smash-melee": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_GameCube/c0e778f3242811f31f4815ff2807022c1c5ac7bd/Named_Boxarts/Super%20Smash%20Bros.%20Melee%20%28USA%29%20%28En%2CJa%29.png",
+   "size": 677336,
+   "sha256": "39b480d3e0779ce3ec82596632f9d37b01247fe8424ac21ab21535eee016c262",
+   "release": "Super Smash Bros. Melee (USA) (En,Ja)"
+  },
+  "wii-smash-brawl": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Wii/1a44c6f4251dc9ef051043f22f8d9df4237c1ee8/Named_Boxarts/Super%20Smash%20Bros.%20Brawl%20%28USA%29%20%28Rev%201%29.png",
+   "size": 722743,
+   "sha256": "64d677ee85a12f7a4d6e46ed18a8c51efcd7746664741af40afb326b0e208c09",
+   "release": "Super Smash Bros. Brawl (USA) (Rev 1)"
+  },
+  "wiiu-smash": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Wii_U/61facae4e627dac7990a2a8c7896e8c7a9d3f747/Named_Boxarts/Super%20Smash%20Bros.%20for%20Wii%20U%20%28USA%29%20%28En%2CFr%2CEs%29.png",
+   "size": 590108,
+   "sha256": "16b28baf8a84b5055c6002bab30c45edd0741520c59f7048ac42d0955a3138e0",
+   "release": "Super Smash Bros. for Wii U (USA) (En,Fr,Es)"
+  },
+  "wiiu-pokken-tournament": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Wii_U/61facae4e627dac7990a2a8c7896e8c7a9d3f747/Named_Boxarts/Pokken%20Tournament%20%28USA%29%20%28En%2CFr%2CEs%29.png",
+   "size": 483738,
+   "sha256": "83727bfac45f4ed5fe409f7be4bbff74f4540a9ef0abb4900f9b81a3a3b650ef",
+   "release": "Pokken Tournament (USA) (En,Fr,Es)"
+  },
+  "snes-zelda-link-to-the-past": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/3298e21ecddfba90a589180f81ea242d2a90d7bb/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20A%20Link%20to%20the%20Past%20%28USA%29.png",
+   "size": 180711,
+   "sha256": "ad56494a337cd5d2bf0477c7c8f2f344ef661ff43158f58cd2593b625ba2fddc",
+   "release": "Legend of Zelda, The - A Link to the Past (USA)"
+  },
+  "n64-zelda-ocarina-of-time": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/ff0badea277f2d2d15e9008b04f1a0fd6abc40a3/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20Ocarina%20of%20Time%20%28USA%29.png",
+   "size": 166785,
+   "sha256": "1d71330d40934b4234901ea1df7d835eab74f7cc26fa2f45b2d4214ebb8f4890",
+   "release": "Legend of Zelda, The - Ocarina of Time (USA)"
+  },
+  "n64-zelda-majoras-mask": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/ff0badea277f2d2d15e9008b04f1a0fd6abc40a3/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20Majora%27s%20Mask%20%28USA%29.png",
+   "size": 294819,
+   "sha256": "de8ff24693e20dad8d9b891c49b46e1117eb0c7fa90fdc90b72d255630c2839a",
+   "release": "Legend of Zelda, The - Majora's Mask (USA)"
+  },
+  "3ds-zelda-link-between-worlds": {
+   "url": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_3DS/a1e242aca9d194ba7c168e38e14c637ff206189f/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20A%20Link%20Between%20Worlds%20%28USA%29%20%28En%2CFr%2CEs%29.png",
+   "size": 485390,
+   "sha256": "8902a41b49fd3f78f4823392e1ed3dd2b7eefded54ec4503bad9d320694eabd5",
+   "release": "Legend of Zelda, The - A Link Between Worlds (USA) (En,Fr,Es)"
   }
  }
 }

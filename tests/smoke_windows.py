@@ -26,8 +26,10 @@ from library import Library, default_rom_dir  # noqa: E402
 from session import EmulatorSession, exit_message  # noqa: E402
 
 DEFAULT = ['pokemon-red', 'pokemon-crystal', 'pokemon-emerald', 'pokemon-platinum',
-           'n64-super-mario-64', '3ds-x']
-BOOT = {'GB': 6, 'GBC': 6, 'GBA': 8, 'NDS': 12, 'N64': 15, '3DS': 30}
+           'n64-super-mario-64', '3ds-x', 'nes-kirbys-adventure', 'snes-super-mario-world',
+           'gcn-smash-melee', 'wii-smash-brawl', 'wiiu-smash']
+BOOT = {'GB': 6, 'GBC': 6, 'GBA': 8, 'NES': 6, 'SNES': 6, 'NDS': 10, 'N64': 15, '3DS': 30,
+        'GCN': 25, 'Wii': 30, 'Wii U': 60, 'Switch': 60}
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 gdi32 = ctypes.WinDLL('gdi32')

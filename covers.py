@@ -35,7 +35,8 @@ MAX_ART_BYTES = 4 * 1024 * 1024
 
 PLATFORM_NAMES = {
     'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GBA': 'Game Boy Advance', 'Mini': 'Pokémon mini',
-    'NDS': 'Nintendo DS', '3DS': 'Nintendo 3DS', 'N64': 'Nintendo 64', 'GCN': 'GameCube',
+    'NDS': 'Nintendo DS', '3DS': 'Nintendo 3DS', 'NES': 'NES', 'SNES': 'Super NES', 'N64': 'Nintendo 64',
+    'GCN': 'GameCube',
     'Wii': 'Wii', 'Wii U': 'Wii U', 'Switch': 'Nintendo Switch', 'Switch 2': 'Nintendo Switch 2',
     'Arcade': 'Arcade', 'PC': 'PC', 'Mobile': 'Mobile', 'Web': 'Web',
 }
@@ -45,7 +46,7 @@ PLATFORM_ORDER = tuple(PLATFORM_NAMES)
 # Accent colour per system (the stripe on cards without box art), loosely after its hardware.
 _SHELLS = {
     'GB': '#9d9a93', 'GBC': '#5b3f9e', 'GBA': '#463a8c', 'Mini': '#2f78b5', 'NDS': '#3a3e45',
-    '3DS': '#24589a', 'N64': '#2f3237', 'GCN': '#463b8a', 'Wii': '#c9ced4', 'Wii U': '#1b6a9c',
+    '3DS': '#24589a', 'NES': '#b8b4ac', 'SNES': '#6c5aa8', 'N64': '#2f3237', 'GCN': '#463b8a', 'Wii': '#c9ced4', 'Wii U': '#1b6a9c',
     'Switch': '#c8232b', 'Switch 2': '#2a2d33',
 }
 _DEFAULT_SHELL = '#3a4656'

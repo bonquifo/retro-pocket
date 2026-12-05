@@ -39,7 +39,7 @@ class EmulatorSession:
         return cls(process, log, job)
 
     @classmethod
-    def for_game(cls, library, game, core_path=None):
+    def for_game(cls, library, game, core_path=None, online=None):
         root = library.root.resolve()
         category = root / 'logs' / game['id']
         category.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -51,6 +51,9 @@ class EmulatorSession:
             argv[3:3] = ['--core', core_path]
         if getattr(library, 'rom_dir', None) is not None:
             argv[3:3] = ['--rom-dir', str(Path(library.rom_dir).resolve())]
+        if online:
+            import json
+            argv[3:3] = ['--online', json.dumps(online)]
         return cls.start(argv, path)
 
     def request_stop(self, force=False):

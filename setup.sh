@@ -1,7 +1,9 @@
 #!/bin/sh
-# Retro Pocket for Linux: create the Python environment and install pygame-ce.
-# The emulators come from your distribution's packages (see README.md); this
-# says which are missing. Run it again at any time to repair.
+# Retro Pocket for Linux: create the Python environment, install pygame-ce and
+# the emulators that work on any distribution (libretro cores, melonDS, Azahar
+# and Cemu, into emulators/). Dolphin, Mupen64Plus and DeSmuME come from your
+# distribution's packages (see README.md); this says which are missing.
+# Run it again at any time to repair or update.
 set -eu
 cd "$(dirname "$0")"
 
@@ -15,13 +17,15 @@ if [ ! -x .venv/bin/python ]; then
 fi
 .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt
 
+if [ "$(uname -m)" = x86_64 ]; then
+  .venv/bin/python tools/install_emulators.py || echo "Some emulators could not be installed; run ./setup.sh again later."
+fi
+
 missing=""
-ls /usr/lib/*/libretro/mgba_libretro.so /usr/lib/libretro/mgba_libretro.so >/dev/null 2>&1 || missing="$missing libretro-mgba"
-[ -x /usr/games/desmume-cli ] || [ -x /usr/bin/desmume-cli ] || [ -x /usr/games/desmume ] || [ -x /usr/bin/desmume ] \
-  || missing="$missing desmume"
+[ -x /usr/games/dolphin-emu ] || [ -x /usr/bin/dolphin-emu ] || missing="$missing dolphin-emu"
 [ -x /usr/games/mupen64plus ] || [ -x /usr/bin/mupen64plus ] || missing="$missing mupen64plus-ui-console"
 if [ -n "$missing" ]; then
-  echo "Not installed yet:$missing (on Ubuntu: sudo apt install$missing)."
-  echo "Nintendo 3DS games need Azahar; see README.md."
+  echo "Optional, from your distribution:$missing (on Ubuntu: sudo apt install$missing)."
+  echo "Without them, GameCube and Wii games can't start, and Nintendo 64 games use the built-in player."
 fi
 echo "Setup complete. Put your game dumps in the roms folder and run ./RetroPocket.sh"

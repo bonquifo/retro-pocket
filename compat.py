@@ -13,8 +13,8 @@ import sys
 WINDOWS = sys.platform == 'win32'
 MACOS = sys.platform == 'darwin'
 APP_DIR = Path(__file__).resolve().parent
-# Where tools/install_emulators.py installs emulators (and the mGBA core) on
-# Windows and macOS. Linux uses the distribution's packages instead.
+# Where tools/install_emulators.py installs emulators and libretro cores (on
+# Linux, the cores and AppImages; other emulators come from the distribution).
 EMULATORS = APP_DIR / 'emulators'
 
 # Exit code given to every process of a game when the user confirms Force close
@@ -123,6 +123,50 @@ def popen(argv, **kwargs) -> subprocess.Popen:
             if name not in kwargs and _usable(stream):
                 kwargs[name] = stream
     return subprocess.Popen(argv, **kwargs)
+
+
+def appimage_env(env=None):
+    """The environment to start a Linux AppImage in.
+
+    An AppImage mounts itself with FUSE 2, which some distributions no longer
+    install (Ubuntu 24.04 calls it libfuse2t64); without it, it unpacks
+    itself into a temporary folder instead.
+    """
+    import ctypes.util
+    env = dict(os.environ if env is None else env)
+    if ctypes.util.find_library('fuse') is None:
+        env['APPIMAGE_EXTRACT_AND_RUN'] = '1'
+    return env
+
+
+def update_ini(path: Path, values: dict) -> None:
+    """Set ``values`` ({section: {key: value}}) in an INI file (or a simple TOML file, with
+    values written as TOML), keeping everything else in it."""
+    lines = path.read_text(encoding='utf-8', errors='replace').splitlines() if path.is_file() else []
+    pending = {section: dict(keys) for section, keys in values.items()}
+    output, section = [], None
+
+    def add_missing(name):
+        output.extend(f'{key} = {value}' for key, value in pending.pop(name, {}).items())
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            add_missing(section)
+            section = stripped[1:-1]
+        elif section in pending and '=' in line:
+            key = line.split('=', 1)[0].strip()
+            if key in pending[section]:
+                line = f'{key} = {pending[section].pop(key)}'
+        output.append(line)
+    add_missing(section)
+    for name, keys in pending.items():
+        output.append(f'[{name}]')
+        output.extend(f'{key} = {value}' for key, value in keys.items())
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text('\n'.join(output) + '\n', encoding='utf-8')
+    temporary.replace(path)
 
 
 def link_or_copy(source: Path, target: Path) -> None:

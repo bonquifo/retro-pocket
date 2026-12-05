@@ -59,14 +59,46 @@ Shake/Z = `Click 2`
 """
 
 
-def _seed_wii_remote(directory: Path) -> None:
+# Wii games that play best with the GameCube pad (Dolphin's keyboard default):
+# no Wii Remote, so one key press is one player.
+GAMECUBE_PAD_WII_GAMES = {'wii-smash-brawl'}
+_NO_WII_REMOTE = '[Wiimote1]\nSource = 0\n'
+
+
+def _seed_wii_remote(directory: Path, text=_WII_REMOTE) -> None:
     config = directory / 'Config'
     config.mkdir(mode=0o700, exist_ok=True)
     try:
         with (config / 'WiimoteNew.ini').open('x', encoding='utf-8') as output:
-            output.write(_WII_REMOTE)
+            output.write(text)
     except FileExistsError:
         pass  # Keep the player's controller changes across launches.
+
+
+update_ini = compat.update_ini  # Kept here for callers of the earlier name
+
+
+# Dolphin's NetPlay listens here on the host (UDP); guests reach it through
+# Retro Pocket's lobby connection (lobby.py), at a port on their own computer.
+NETPLAY_PORT = 2626
+
+
+def settings(online=None, game_folder=None) -> dict:
+    """The Dolphin.ini values Retro Pocket sets for a launch."""
+    # The catalogued GameCube dumps include NKit images, which Dolphin plays;
+    # its warning about them would stop every start.
+    values = {'Interface': {'SkipNKitWarning': 'True', 'ConfirmStop': 'False'},
+              'Analytics': {'PermissionAsked': 'True', 'Enabled': 'False'},
+              'AutoUpdate': {'UpdateTrack': ''}}
+    if online:
+        values['NetPlay'] = {
+            'Nickname': ' '.join(online.get('name', 'Player').split())[:30] or 'Player',
+            'TraversalChoice': 'direct', 'UseUPNP': 'False', 'HostPort': str(NETPLAY_PORT),
+            'Address': '127.0.0.1', 'ConnectPort': str(online.get('tunnel_port', NETPLAY_PORT)),
+        }
+        if game_folder is not None:  # NetPlay picks the game from Dolphin's game list
+            values['General'] = {'ISOPaths': '1', 'ISOPath0': str(game_folder), 'RecursiveISOPaths': 'False'}
+    return values
 
 
 def _find_executable() -> Path:
@@ -83,8 +115,13 @@ def _find_executable() -> Path:
     raise FileNotFoundError(f'Dolphin not found; {_INSTALL_HINT} or set RETRO_POCKET_DOLPHIN')
 
 
-def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
-    """Start Dolphin; the caller owns the process and the staged image lifetime."""
+def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
+    """Start Dolphin; the caller owns the process and the staged image lifetime.
+
+    Online, Dolphin opens its main window instead of the game: the players
+    start a NetPlay session there (the lobby says how), with its address,
+    port and nickname already filled in.
+    """
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', game_id):
         raise ValueError('Invalid Dolphin game ID')
     x11_override = os.environ.get('RETRO_POCKET_DOLPHIN_NOGUI')
@@ -102,7 +139,13 @@ def launch(rom: Path, game_id: str, save_dir: Path) -> subprocess.Popen:
     executable = x11 or _find_executable()
     directory = save_dir.resolve() / game_id
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if game_id.startswith('wii-'):
+    if game_id in GAMECUBE_PAD_WII_GAMES:
+        _seed_wii_remote(directory, _NO_WII_REMOTE)
+    elif game_id.startswith('wii-'):
         _seed_wii_remote(directory)
+    rom = rom.resolve()
+    compat.update_ini(directory / 'Config' / 'Dolphin.ini', settings(online, rom.parent))
+    if online:  # NetPlay needs Dolphin's main window
+        return compat.popen([_find_executable(), '--user', str(directory)])
     frontend = '--platform=x11' if x11 else '--batch'
-    return compat.popen([executable, frontend, '--user', str(directory), '--exec', str(rom.resolve())])
+    return compat.popen([executable, frontend, '--user', str(directory), '--exec', str(rom)])

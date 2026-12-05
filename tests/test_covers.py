@@ -148,7 +148,9 @@ class BoxArtTest(unittest.TestCase):
     def test_packaged_index_covers_every_playable_release(self):
         from library import Library
         art = covers.BoxArt(self.root / 'cache')
-        playable = {g['id'] for g in Library(root=self.root / 'lib').games if 'unavailable' not in g}
+        # Every system with a libretro-thumbnails repository; Switch has none.
+        playable = {g['id'] for g in Library(root=self.root / 'lib').games
+                    if 'unavailable' not in g and g['platform'] != 'Switch'}
         self.assertEqual(playable - set(art.index), set())
         self.assertLessEqual(set(art.index), {g['id'] for g in Library(root=self.root / 'lib').games})
 

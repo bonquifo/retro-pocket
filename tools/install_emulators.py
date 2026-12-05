@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Install the emulators Retro Pocket uses on Windows and macOS into emulators/ beside app.py.
+"""Install the emulators Retro Pocket uses into emulators/ beside app.py.
 
 Each archive is an official release, pinned by URL, size and SHA-256, and
-unpacked into its own folder. The mGBA libretro core comes from the libretro
-buildbot's current build (it has no pinned release), so it is checked to be a
-library for this computer and its SHA-256 is printed. Run it again to repair
-or update; installed packages whose archive digest is unchanged are skipped.
-Linux uses its distribution's packages instead (see README.md).
+unpacked into its own folder. The libretro cores (mGBA, Gambatte, gpSP,
+Mesen, Snes9x, ParaLLEl N64) come from the libretro buildbot's current builds
+(they have no pinned releases), so each is checked to be a library for this
+computer and its SHA-256 is printed. Run it again to repair or update;
+installed packages whose archive digest is unchanged are skipped.
+
+Archives are zip files, 7-Zip files (Dolphin for Windows, unpacked with the
+system's tar), disk images (macOS, attached read-only with hdiutil) or single
+AppImage programs (Linux). On Linux, GameCube and Wii games use the
+distribution's or Flathub's Dolphin; see README.md.
 
 Only emulators are installed. ROMs, BIOS and firmware files and console keys
-are never downloaded. Usage (setup.cmd and setup.command run it):
+are never downloaded. Usage (setup.cmd, setup.command and setup.sh run it):
 
     python tools/install_emulators.py              # everything for this computer
     python tools/install_emulators.py desmume      # one package
@@ -25,6 +30,7 @@ import posixpath
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -47,38 +53,75 @@ class Package:
     size: int | None
     check: str          # The program or library, relative to the package folder
     arch: str | None = None  # The architecture check's library must contain
+    kind: str = 'zip'   # zip, 7z, dmg, or file (the download is the program itself, such as an AppImage)
 
 
-def _mgba(url, check, arch):
-    return Package('mGBA libretro core (Game Boy, Game Boy Color, Game Boy Advance)',
-                   url, None, None, check, arch)
+# libretro cores from the buildbot: name -> what it plays.
+CORES = {
+    'mgba': 'mGBA libretro core (Game Boy, Game Boy Color, Game Boy Advance)',
+    'gambatte': 'Gambatte libretro core (Game Boy link cable play)',
+    'gpsp': 'gpSP libretro core (Game Boy Advance link cable play)',
+    'mesen': 'Mesen libretro core (NES)',
+    'snes9x': 'Snes9x libretro core (Super NES)',
+    'parallel_n64': 'ParaLLEl N64 libretro core (Nintendo 64 online play)',
+}
+_CORE_PATHS = {  # platform: (buildbot folder, library suffix, architecture)
+    'windows-x86_64': ('windows/x86_64', 'dll', 'x86_64'),
+    'macos-arm64': ('apple/osx/arm64', 'dylib', 'arm64'),
+    'macos-x86_64': ('apple/osx/x86_64', 'dylib', 'x86_64'),
+    'linux-x86_64': ('linux/x86_64', 'so', 'x86_64'),
+}
 
+
+def _cores(platform):
+    folder, suffix, arch = _CORE_PATHS[platform]
+    return {name: Package(what, f'{BUILDBOT}/{folder}/latest/{name}_libretro.{suffix}.zip', None, None,
+                          f'{name}_libretro.{suffix}', arch) for name, what in CORES.items()}
+
+
+def _mgba(url, check, arch):  # Kept for --mgba-core and older callers
+    return Package(CORES['mgba'], url, None, None, check, arch)
+
+
+_DOLPHIN = 'https://dl.dolphin-emu.org/releases/2609b'
+_CEMU = f'{GITHUB}/cemu-project/Cemu/releases/download/v2.6'
+_MELONDS = f'{GITHUB}/melonDS-emu/melonDS/releases/download/1.1'
+_AZAHAR = f'{GITHUB}/azahar-emu/azahar/releases/download/2127.0.1'
 
 _WINDOWS = {
-    'mgba': _mgba(f'{BUILDBOT}/windows/x86_64/latest/mgba_libretro.dll.zip', 'mgba_libretro.dll', 'x86_64'),
+    **_cores('windows-x86_64'),
     'desmume': Package(
-        'DeSmuME 0.9.13 (Nintendo DS)',
+        'DeSmuME 0.9.13 (Nintendo DS, used when melonDS is missing)',
         f'{GITHUB}/TASEmulators/desmume/releases/download/release_0_9_13/desmume-0.9.13-win64.zip',
         'cbf710b8e6b29f0904e289a9b9a895548a2d7c7af5a3145c8279b97a69a09276', 6086795,
         'DeSmuME_0.9.13_x64.exe'),
+    'melonds': Package(
+        'melonDS 1.1 (Nintendo DS, with local wireless play)', f'{_MELONDS}/melonDS-1.1-windows-x86_64.zip',
+        '9f3f8a244103be20b5b657af5b0ed1b2a66bb20a7181476a6d294c9a53d4f8c8', 19484283, 'melonDS.exe'),
     'mupen64plus': Package(
         'Mupen64Plus 2.6.0 (Nintendo 64)',
         f'{GITHUB}/mupen64plus/mupen64plus-core/releases/download/2.6.0/mupen64plus-bundle-win64-2.6.0.zip',
         '8292c68d6ffc3428d4181ac09b1368ef2adb2cc568325545aac78cb6c1e66e21', 2721037,
         'mupen64plus-ui-console.exe'),
     'azahar': Package(
-        'Azahar 2127.0.1 (Nintendo 3DS)',
-        f'{GITHUB}/azahar-emu/azahar/releases/download/2127.0.1/azahar-windows-msvc-2127.0.1.zip',
+        'Azahar 2127.0.1 (Nintendo 3DS)', f'{_AZAHAR}/azahar-windows-msvc-2127.0.1.zip',
         '0ea6107f54d0a16390bd520a3626b5bb89f1b07ab6d2e9c1d1e8d95e484c837e', 53741164,
         'azahar.exe'),
+    'dolphin': Package(
+        'Dolphin 2609b (GameCube, Wii)', f'{_DOLPHIN}/dolphin-2609b-x64.7z',
+        '926eb7594d885b4fba8fd9807058d90618efab4b3d75d1ef297022ba14925133', 20028240,
+        'Dolphin.exe', kind='7z'),
+    'cemu': Package(
+        'Cemu 2.6 (Wii U)', f'{_CEMU}/cemu-2.6-windows-x64.zip',
+        'a6bcc2bc42a362d10213819948f3152fae7d47f70067f25939b51d3ddcfb0896', 26374093, 'Cemu.exe'),
 }
 
-# melonDS and ares publish universal builds (Apple Silicon and Intel in one
-# program); mGBA's core and Azahar come in one build per architecture.
+# melonDS, ares and Dolphin publish universal builds (Apple Silicon and Intel
+# in one program); the cores and Azahar come in one build per architecture.
+# Cemu is Intel-only: Apple Silicon Macs run it with Rosetta.
 _MACOS_SHARED = {
     'melonds': Package(
-        'melonDS 1.1 (Nintendo DS)',
-        f'{GITHUB}/melonDS-emu/melonDS/releases/download/1.1/melonDS-1.1-macOS-universal.zip',
+        'melonDS 1.1 (Nintendo DS)', f'{_MELONDS}/melonDS-1.1-macOS-universal.zip',
         '79843a5e5cab93188bd11942bff5440b9505ee91c6f526f7e90c22e3cff6718d', 24378474,
         'melonDS.app/Contents/MacOS/melonDS'),
     'ares': Package(
@@ -86,10 +129,18 @@ _MACOS_SHARED = {
         f'{GITHUB}/ares-emulator/ares/releases/download/v148/ares-macos-universal.zip',
         '1ae232ab6de341210f171f51d84b311527eb1399060706589334a8a7de136bb0', 79914130,
         'ares.app/Contents/MacOS/ares'),
+    'dolphin': Package(
+        'Dolphin 2609b (GameCube, Wii)', f'{_DOLPHIN}/dolphin-2609b-universal.dmg',
+        'd7a3464ae2b71106e9bce9f53dfdbf5a6a3df2637ee8f3f78234f77653eb0a64', 43433850,
+        'Dolphin.app/Contents/MacOS/Dolphin', kind='dmg'),
+    'cemu': Package(
+        'Cemu 2.6 (Wii U; Intel, with Rosetta on Apple Silicon)', f'{_CEMU}/cemu-2.6-macos-12-x64.dmg',
+        '698c4b298f94983e4d6c30e9687ba8ff05094dd3930837c5104cddc0b0a49e4e', 36588188,
+        'Cemu.app/Contents/MacOS/Cemu', kind='dmg'),
 }
-_AZAHAR_MACOS = f'{GITHUB}/azahar-emu/azahar/releases/download/2127.0.1/azahar-macos-{{}}-2127.0.1.zip'
+_AZAHAR_MACOS = f'{_AZAHAR}/azahar-macos-{{}}-2127.0.1.zip'
 _MACOS_ARM64 = {
-    'mgba': _mgba(f'{BUILDBOT}/apple/osx/arm64/latest/mgba_libretro.dylib.zip', 'mgba_libretro.dylib', 'arm64'),
+    **_cores('macos-arm64'),
     **_MACOS_SHARED,
     'azahar': Package(
         'Azahar 2127.0.1 (Nintendo 3DS, macOS 13.4 or later)', _AZAHAR_MACOS.format('arm64'),
@@ -97,23 +148,43 @@ _MACOS_ARM64 = {
         'Azahar.app/Contents/MacOS/azahar', 'arm64'),
 }
 _MACOS_X86_64 = {
-    'mgba': _mgba(f'{BUILDBOT}/apple/osx/x86_64/latest/mgba_libretro.dylib.zip', 'mgba_libretro.dylib', 'x86_64'),
+    **_cores('macos-x86_64'),
     **_MACOS_SHARED,
     'azahar': Package(
         'Azahar 2127.0.1 (Nintendo 3DS, macOS 13.4 or later)', _AZAHAR_MACOS.format('x86_64'),
         'dfcffc38877f2e80807d28fb169d0ebc7024d4bbb7283e80affaac571973d208', 102011356,
         'Azahar.app/Contents/MacOS/azahar', 'x86_64'),
 }
-PLATFORMS = {'windows-x86_64': _WINDOWS, 'macos-arm64': _MACOS_ARM64, 'macos-x86_64': _MACOS_X86_64}
+# Linux: the cores, and AppImages that run on any current distribution.
+# DeSmuME and Mupen64Plus still come from the distribution (setup.sh says which).
+_LINUX = {
+    **_cores('linux-x86_64'),
+    'melonds': Package(
+        'melonDS 1.1 (Nintendo DS, with local wireless play)', f'{_MELONDS}/melonDS-1.1-appimage-x86_64.zip',
+        'bf377420a2e95f2cd2cdda17d5372b51c2534f858b038db9ec6d129554875124', 34289284,
+        'melonDS-x86_64.AppImage', 'x86_64'),
+    'azahar': Package(
+        'Azahar 2127.0.1 (Nintendo 3DS)', f'{_AZAHAR}/azahar.AppImage',
+        '496501b49b6b90b474047bb70de218e704e3681e42884e015be40001efb99442', 135604728,
+        'azahar.AppImage', 'x86_64', kind='file'),
+    'cemu': Package(
+        'Cemu 2.6 (Wii U)', f'{_CEMU}/Cemu-2.6-x86_64.AppImage',
+        '0c20c4aeb800bb13d9bab9474ef45a6f8fcde6402cad9b32ac2a1bbd03186313', 61423960,
+        'Cemu.AppImage', 'x86_64', kind='file'),
+}
+PLATFORMS = {'windows-x86_64': _WINDOWS, 'macos-arm64': _MACOS_ARM64, 'macos-x86_64': _MACOS_X86_64,
+             'linux-x86_64': _LINUX}
 
 
 def host_platform():
-    """This computer's package set, or None (Linux uses distribution packages)."""
+    """This computer's package set, or None (no builds for it)."""
     machine = platform.machine().lower()
     if sys.platform == 'win32' and machine in ('amd64', 'x86_64'):
         return 'windows-x86_64'
     if sys.platform == 'darwin':
         return 'macos-arm64' if machine == 'arm64' else 'macos-x86_64'
+    if sys.platform.startswith('linux') and machine in ('amd64', 'x86_64'):
+        return 'linux-x86_64'
     return None
 
 
@@ -268,6 +339,108 @@ def extract(archive_path: Path, target: Path):
                 destination.chmod(entry.mode)
 
 
+def _system_tar():
+    """A tar that reads 7-Zip archives: Windows' own bsdtar, else bsdtar or 7-Zip on PATH."""
+    if os.name == 'nt':
+        system = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'tar.exe'
+        if system.is_file():
+            return [str(system), '-xf']
+    for name, arguments in (('bsdtar', ['-xf']), ('7zz', ['x', '-y']), ('7z', ['x', '-y'])):
+        found = shutil.which(name)
+        if found:
+            return [found, *arguments]
+    raise ValueError('unpacking a 7-Zip archive needs bsdtar (libarchive) or 7-Zip')
+
+
+def _lift_single_folder(target: Path):
+    """Move the contents of an archive's single top-level folder up into ``target``."""
+    children = list(target.iterdir())
+    if len(children) == 1 and children[0].is_dir() and not children[0].name.endswith('.app'):
+        inner = children[0].rename(target / '.lift')
+        for child in inner.iterdir():
+            child.rename(target / child.name)
+        inner.rmdir()
+
+
+def _check_inside(target: Path):
+    """No unpacked file may be a link that leaves the package."""
+    root = target.resolve()
+    for path in target.rglob('*'):
+        if path.is_symlink():
+            if os.readlink(path).startswith('/') or not path.resolve().is_relative_to(root):
+                raise ValueError(f'Link leaves the package: {path.relative_to(target)}')
+
+
+def extract_7z(archive_path: Path, target: Path):
+    target.mkdir(parents=True)
+    tool = _system_tar()
+    if 'x' in tool[1:2]:  # 7-Zip: 7z x -y -o<dir> archive
+        command = [*tool, f'-o{target}', str(archive_path)]
+    else:
+        command = [*tool, str(archive_path), '-C', str(target)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    if result.returncode:
+        raise ValueError(f'could not unpack {archive_path.name}: {(result.stderr or result.stdout).strip()[-300:]}')
+    _check_inside(target)
+    _lift_single_folder(target)
+
+
+def extract_dmg(archive_path: Path, target: Path):
+    """Copy the apps on a macOS disk image (attached read-only, then detached)."""
+    if sys.platform != 'darwin':
+        raise ValueError(f'{archive_path.name} is a macOS disk image; unpack it on a Mac')
+    target.mkdir(parents=True)
+    mount = Path(tempfile.mkdtemp(prefix='.dmg-', dir=target.parent))
+    attach = subprocess.run(['hdiutil', 'attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint',
+                             str(mount), str(archive_path)], input='Y\n', capture_output=True, text=True, timeout=300)
+    if attach.returncode:
+        mount.rmdir()
+        raise ValueError(f'hdiutil could not attach {archive_path.name}: {attach.stderr.strip()[-300:]}')
+    try:
+        apps = [path for path in mount.iterdir() if path.suffix == '.app' and not path.is_symlink()]
+        if not apps:
+            raise ValueError(f'{archive_path.name} holds no app')
+        for app in apps:
+            subprocess.run(['ditto', str(app), str(target / app.name)], check=True, timeout=600)
+    finally:
+        detach = subprocess.run(['hdiutil', 'detach', str(mount)], capture_output=True, timeout=120)
+        if detach.returncode:
+            subprocess.run(['hdiutil', 'detach', '-force', str(mount)], capture_output=True, timeout=120)
+        try:
+            mount.rmdir()
+        except OSError:
+            pass
+    _check_inside(target)
+
+
+def unpack(archive_path: Path, package: Package, target: Path):
+    """Unpack a downloaded package into the new folder ``target``."""
+    if package.kind == 'zip':
+        extract(archive_path, target)
+    elif package.kind == '7z':
+        extract_7z(archive_path, target)
+    elif package.kind == 'dmg':
+        extract_dmg(archive_path, target)
+    elif package.kind == 'file':
+        target.mkdir(parents=True)
+        shutil.copyfile(archive_path, target / package.check)
+        (target / package.check).chmod(0o755)
+    else:
+        raise ValueError(f'unknown package kind {package.kind}')
+
+
+def files(folder: Path):
+    """(relative POSIX path, path, mode, link target or None) for everything in an unpacked package."""
+    for path in sorted(folder.rglob('*')):
+        relative = path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            yield relative, path, 0o755, os.readlink(path)
+        elif path.is_file():
+            mode = stat.S_IMODE(path.stat().st_mode) if os.name != 'nt' else (
+                0o755 if path.suffix in ('.exe', '.dll', '.AppImage') else 0o644)
+            yield relative, path, mode, None
+
+
 # ----- Checks ----------------------------------------------------------------
 
 _MACHO_CPUS = {0x01000007: 'x86_64', 0x0100000c: 'arm64'}
@@ -317,11 +490,11 @@ def install(name, package, force=False):
     EMULATORS.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f'.{name}-', dir=EMULATORS) as scratch:
         scratch = Path(scratch)
-        archive_path = scratch / 'download.zip'
+        archive_path = scratch / f'download.{package.kind}'
         print(f'{name}: downloading {package.what}')
         digest = download(package.url, package.size, archive_path, package.sha256)
         unpacked = scratch / name
-        extract(archive_path, unpacked)
+        unpack(archive_path, package, unpacked)
         program = unpacked / package.check
         if not program.is_file():
             raise ValueError(f'{name}: the archive has no {package.check}')
@@ -353,6 +526,7 @@ def replace(new, target):
 
 
 def install_local_core(path, package):
+    """Use a libretro core already on this computer (--mgba-core)."""
     path = Path(path).expanduser().resolve()
     if not path.is_file() or package.arch not in architectures(path):
         raise ValueError(f'{path} is not an mGBA core for this computer ({package.arch})')
@@ -372,7 +546,7 @@ def main(argv=None):
     parser.add_argument('--mgba-core', help='use this mGBA libretro core instead of downloading one')
     args = parser.parse_args(argv)
     if host is None:
-        print('This installer is for Windows and macOS; on Linux use the distribution packages in README.md.',
+        print('There are no emulator packages for this computer; see README.md for what to install.',
               file=sys.stderr)
         return 2
     unknown = [name for name in args.packages if name not in choices]
@@ -385,14 +559,15 @@ def main(argv=None):
                 install_local_core(args.mgba_core, choices[name])
             else:
                 install(name, choices[name], args.force)
-        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
             print(f'{name}: FAILED: {exc}', file=sys.stderr)
             failed.append(name)
     if failed:
         print(f'Not installed: {", ".join(failed)}', file=sys.stderr)
         return 1
-    print('Done. GameCube/Wii (Dolphin) and Pokémon mini (PokeMini) are not installed '
-          'automatically; see README.md.')
+    extra = ('Dolphin (GameCube, Wii) and Mupen64Plus (Nintendo 64) come from your distribution'
+             if host.startswith('linux') else 'Switch and Pokemon mini emulators are not installed automatically')
+    print(f'Done. {extra}; see README.md.')
     return 0
 
 

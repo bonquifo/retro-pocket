@@ -170,6 +170,8 @@ def info_plist(target: Target):
     })
 
 
+# Emulators published for Intel only; Apple Silicon Macs run them with Rosetta.
+ROSETTA = ('Contents/Resources/app/emulators/cemu/',)
 REQUIRED = {  # path in the app: must be executable
     'Contents/Info.plist': False, 'Contents/MacOS/RetroPocket': True, 'Contents/MacOS/python3.12': True,
     'Contents/Resources/python/lib/python3.12/os.py': False,
@@ -244,7 +246,10 @@ def verify(zip_path: Path, target: Target):
             with archive.open(info) as file:
                 if file.read(4) not in (b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe'):
                     continue
-            slices = [s for s in _slices(archive.read(info)) if s[0] == target.arch]
+            every = _slices(archive.read(info))
+            slices = [s for s in every if s[0] == target.arch]
+            if not slices and name.startswith(ROSETTA) and any(s[0] == 'x86_64' for s in every):
+                continue  # Intel-only emulators run with Rosetta on Apple Silicon.
             if not slices:
                 problems.append(f'no {target.arch} code: {name}')
             elif target.arch == 'arm64' and not slices[0][1]:

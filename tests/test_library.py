@@ -121,7 +121,7 @@ class LibraryTest(unittest.TestCase):
             self.library()
 
     def test_rejects_unsafe_catalog_path_fields(self):
-        for fields in ({"id": "../demo"}, {"id": "/tmp/demo"}, {"platform": "NES"}):
+        for fields in ({"id": "../demo"}, {"id": "/tmp/demo"}, {"platform": "Atari 2600"}):
             with self.subTest(fields=fields), patch.dict(self.entry, fields):
                 with self.assertRaises(ValueError):
                     self.library()

@@ -17,15 +17,27 @@ import compat
 # Read-only, never blocking on a FIFO (POSIX), and never translating line ends (Windows).
 _READ_FLAGS = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
 _CART_LIMITS = {p: 32 * 1024**2 for p in ('GB', 'GBC', 'GBA')}
-_CART_LIMITS.update(NDS=512 * 1024**2, N64=64 * 1024**2, GCN=2 * 1024**3,
-                    Wii=9 * 1024**3, Mini=16 * 1024**2)
+_CART_LIMITS.update(NES=8 * 1024**2, SNES=16 * 1024**2, NDS=512 * 1024**2, N64=64 * 1024**2,
+                    GCN=2 * 1024**3, Wii=9 * 1024**3, Mini=16 * 1024**2, Switch=64 * 1024**3)
 _CART_LIMITS['3DS'] = 8 * 1024**3  # Largest retail 3DS card
+_CART_LIMITS['Wii U'] = 32 * 1024**3  # A whole disc as one .wua archive
 _DIGEST_LENGTHS = {"sha256": 64, "sha1": 40}
 DEFAULT_SERIES = 'Pokémon'  # Catalogue category for entries without a "series"
 
 
-_ROM_SUFFIXES = {'.gb', '.gbc', '.gba', '.nds', '.z64', '.min', '.iso', '.3ds'}
+_ROM_SUFFIXES = {'.gb', '.gbc', '.gba', '.nes', '.sfc', '.smc', '.nds', '.z64', '.min', '.iso', '.rvz',
+                 '.3ds', '.cci', '.wua', '.nsp', '.xci'}
+# The file name a game is given for its emulator: one suffix per system, or the
+# dump's own where a system has several containers the emulator tells apart
+# by name (Wii .iso or .rvz; Switch .nsp or .xci).
+_DEFAULT_SUFFIX = {'GCN': 'iso', 'Wii': 'iso', 'N64': 'z64', 'Mini': 'min', '3DS': '3ds', 'SNES': 'sfc',
+                   'Wii U': 'wua', 'Switch': 'nsp'}
+_KEPT_SUFFIXES = {'Wii': {'.iso', '.rvz'}, 'GCN': {'.iso', '.rvz'}, 'SNES': {'.sfc', '.smc'},
+                  'Switch': {'.nsp', '.xci'}}
 _INDEX_NAME = 'rom-index.json'
+# Images at least this large are trusted at launch when their bytes, by the
+# scan's file stamp, are unchanged since the scan hashed them (see verify()).
+LARGE_IMAGE = 1024**3
 
 
 def default_rom_dir():
@@ -199,8 +211,7 @@ class Library:
 
     def path(self, game) -> Path:
         platform, _ = self._record(game)
-        suffix = {'GCN': 'iso', 'Wii': 'iso', 'N64': 'z64', 'Mini': 'min', '3DS': '3ds'}.get(platform, platform.lower())
-        return self.root / f"{game['id']}.{suffix}"
+        return self.root / f"{game['id']}.{_DEFAULT_SUFFIX.get(platform, platform.lower())}"
 
     def found(self, game) -> Path | None:
         """The ROM-folder file that scan() matched to this game, if any."""
@@ -320,7 +331,34 @@ class Library:
         return dict(found)
 
     def staged_name(self, game) -> str:
-        return self.path(game).name
+        """The name the emulator sees: the game ID, with the dump's own suffix where it matters."""
+        platform, _ = self._record(game)
+        name = self.path(game).name
+        found = self.found(game)
+        if found is not None and found.suffix.lower() in _KEPT_SUFFIXES.get(platform, ()):
+            name = f"{game['id']}{found.suffix.lower()}"
+        return name
+
+    def _unchanged_since_scan(self, source, info, eligible) -> bool:
+        """A large image the scan already hashed, whose file stamp hasn't changed since.
+
+        Re-reading a 12 GB Wii U or 14 GB Switch image takes 10-20 s on every
+        launch. The stamp (size, file ID, modification and change times) is
+        the one scan() keys its cache on, so any rewrite of the file makes it
+        be read in full again. Smaller images are always read.
+        """
+        if info.st_size < LARGE_IMAGE:
+            return False
+        try:
+            index = json.loads((self.root / _INDEX_NAME).read_text(encoding='utf-8'))
+            entry = index.get(str(source)) if isinstance(index, dict) else None
+        except (OSError, ValueError):
+            return False
+        stamp = [info.st_size, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+        if not isinstance(entry, dict) or entry.get('stamp') != stamp or not info.st_ino:
+            return False
+        digests = entry.get('digests')
+        return isinstance(digests, dict) and any(digests.get(algorithm) == digest for algorithm, digest in eligible)
 
     def _copy_verified(self, game, source, target=None) -> Path:
         """Stream-check ``source`` against the catalogue, copying it to ``target`` if given.
@@ -340,6 +378,8 @@ class Library:
             eligible = [(algorithm, digest) for size, algorithm, digest in variants if size == info.st_size]
             if not eligible:
                 raise ValueError('ROM size does not match the catalog')
+            if target is None and self._unchanged_since_scan(source, info, eligible):
+                return Path(source)
             _advise(fd, getattr(os, 'POSIX_FADV_SEQUENTIAL', 2))
             with os.fdopen(fd, 'rb', buffering=0, closefd=False) as stream:
                 if zipfile.is_zipfile(stream):

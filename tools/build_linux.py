@@ -4,14 +4,15 @@
     python tools/build_linux.py              # dist/Retro-Pocket-Linux.tar.gz
 
     retro-pocket/
-      setup.sh            Python environment with pygame-ce; names missing emulator packages
+      setup.sh            Python environment with pygame-ce, the libretro cores and AppImages
+                          (tools/install_emulators.py); names missing emulator packages
       RetroPocket.sh      starts the library
       app.py ...          Retro Pocket, its catalogue, and the DeSmuME keyboard fix's source
       roms/               put your game dumps here
 
-Linux distributions package the emulators (libretro-mgba, desmume,
-mupen64plus), so unlike the Windows and macOS builds this one doesn't carry
-them, or its own Python. Runs on any OS.
+Unlike the Windows and macOS builds this one carries neither emulators nor
+its own Python: setup.sh downloads the emulators that run on any
+distribution, and the distribution supplies the rest. Runs on any OS.
 """
 import argparse
 import io
@@ -28,7 +29,7 @@ TAR_NAME = 'Retro-Pocket-Linux.tar.gz'
 EXECUTABLE = {'setup.sh', 'RetroPocket.sh'}
 EXTRA = ('ds_input_shim.c', 'requirements.txt', 'setup.sh', 'RetroPocket.sh')
 REQUIRED = ('app.py', 'updater.py', 'build-info.json', 'catalog.json', 'ds_input_shim.c', 'requirements.txt',
-            'setup.sh', 'RetroPocket.sh', 'roms/README.txt')
+            'setup.sh', 'RetroPocket.sh', 'roms/README.txt', 'tools/install_emulators.py')
 
 
 def _add(tar, name, data: bytes, mode):
@@ -55,6 +56,8 @@ def build(output: Path):
     with tarfile.open(partial, 'w:gz') as tar:
         for name, source in bundle.retro_pocket_files(exclude={'_win32.py'}, extra=EXTRA):
             _add(tar, name, source.read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
+        # setup.sh installs the cores and AppImages with it, into emulators/.
+        _add(tar, 'tools/install_emulators.py', (bundle.ROOT / 'tools' / 'install_emulators.py').read_bytes(), 0o644)
         _add(tar, 'build-info.json', bundle.build_info('linux', TAR_NAME), 0o644)
         _add(tar, 'roms/README.txt', bundle.ROMS_README.encode(), 0o644)
     verify(partial)

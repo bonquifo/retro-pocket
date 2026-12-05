@@ -92,13 +92,14 @@ class DSLaunchTests(unittest.TestCase):
         support.program(self.root / 'DeSmuME', 'raise SystemExit(42)\n')
         with patch.dict(os.environ, support.minimal_env(PATH=self.root), clear=True), patch(
             'ds._INSTALLED_EXECUTABLES', (self.root / 'missing', self.executable)
-        ):
+        ), patch('ds._MELONDS_EXECUTABLES', ()):
             self.assertEqual(launch(b'verified', 'test-game', self.save_dir).wait(10), 0)
 
     def test_missing_emulator_reports_package_and_override(self):
         from ds import launch
 
-        with patch.dict(os.environ, support.minimal_env(), clear=True), patch('ds._INSTALLED_EXECUTABLES', ()):
+        with patch.dict(os.environ, support.minimal_env(), clear=True), patch('ds._INSTALLED_EXECUTABLES', ()), \
+                patch('ds._MELONDS_EXECUTABLES', ()):
             package = 'melonds' if support.MACOS else 'desmume'
             with self.assertRaisesRegex(FileNotFoundError, f'install.*{package}.*{OVERRIDE}'):
                 launch(b'verified', 'test-game', self.save_dir)

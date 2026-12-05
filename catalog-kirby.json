@@ -1,0 +1,99 @@
+[
+  {
+    "id": "nes-kirbys-adventure",
+    "title": "Kirby's Adventure",
+    "series": "Kirby",
+    "platform": "NES",
+    "year": 1993,
+    "variants": [
+      {
+        "label": "USA (Rev 1) (iNES header)",
+        "size": 786448,
+        "sha1": "f324e7c8c3ad102ecdcca011ecc494f6f345d768"
+      }
+    ]
+  },
+  {
+    "id": "nds-kirby-squeak-squad",
+    "title": "Kirby: Squeak Squad",
+    "series": "Kirby",
+    "platform": "NDS",
+    "year": 2006,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 67108864,
+        "sha1": "dbd8f2ece2b272ae271da0b83599e9ea8e366f13"
+      }
+    ]
+  },
+  {
+    "id": "nds-kirby-super-star-ultra",
+    "title": "Kirby Super Star Ultra",
+    "series": "Kirby",
+    "platform": "NDS",
+    "year": 2008,
+    "players": 2,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 134217728,
+        "sha1": "0bec02a27800da1194a48bc92e35de8edee02aee"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 134217728,
+        "sha1": "ee9243bb2fbf8d1b002a0a6686aca3eba28b9a34"
+      }
+    ]
+  },
+  {
+    "id": "nds-kirby-mass-attack",
+    "title": "Kirby Mass Attack",
+    "series": "Kirby",
+    "platform": "NDS",
+    "year": 2011,
+    "variants": [
+      {
+        "label": "USA (En,Fr,Es)",
+        "size": 134217728,
+        "sha1": "90052239cb1598da0a44ce70d516fb82bd1a83d5"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 134217728,
+        "sha1": "384923366aac7f0722663c12a5fdbd5a420833f1"
+      }
+    ]
+  },
+  {
+    "id": "gcn-kirby-air-ride",
+    "title": "Kirby Air Ride",
+    "series": "Kirby",
+    "platform": "GCN",
+    "year": 2003,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA (NKit)",
+        "size": 691107840,
+        "sha1": "0f2fa659b7fc35786b40cd6106cc673ff4d5a1bb"
+      },
+      {
+        "label": "USA",
+        "size": 1459978240,
+        "sha1": "b57132b1d0990264c271a1ad2168aa75b93b2f92"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 1459978240,
+        "sha1": "ccdc2ba3675a8b738d7fdc3b34cf0b0d5f3a11db"
+      },
+      {
+        "label": "Korea",
+        "size": 1459978240,
+        "sha1": "6fa8ec413ff7f2a4ea9d904dbe4172a928b1001f"
+      }
+    ]
+  }
+]

@@ -105,14 +105,37 @@ class ArchiveTest(unittest.TestCase):
         for platform, packages in install_emulators.PLATFORMS.items():
             for name, package in packages.items():
                 with self.subTest(platform=platform, package=name):
-                    if name == 'mgba':
+                    if name in install_emulators.CORES:
                         self.assertIsNone(package.sha256)  # Nightly only: checked by architecture instead
                         self.assertIsNotNone(package.arch)
+                        self.assertTrue(package.url.startswith(install_emulators.BUILDBOT))
                     else:
                         self.assertRegex(package.sha256, '^[0-9a-f]{64}$')
                         self.assertGreater(package.size, 0)
                     self.assertTrue(package.url.startswith('https://'))
-        self.assertEqual(set(install_emulators.PLATFORMS['macos-arm64']), {'mgba', 'melonds', 'ares', 'azahar'})
+        cores = set(install_emulators.CORES)
+        self.assertEqual(set(install_emulators.PLATFORMS['macos-arm64']),
+                         cores | {'melonds', 'ares', 'azahar', 'dolphin', 'cemu'})
+        self.assertEqual(set(install_emulators.PLATFORMS['windows-x86_64']),
+                         cores | {'desmume', 'melonds', 'mupen64plus', 'azahar', 'dolphin', 'cemu'})
+        self.assertEqual(set(install_emulators.PLATFORMS['linux-x86_64']), cores | {'melonds', 'azahar', 'cemu'})
+
+    def test_single_program_and_seven_zip_packages_unpack(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        program = tmp / 'download.file'
+        program.write_bytes(b'ELF' + bytes(60))
+        package = install_emulators.Package('x', 'https://example.invalid/x', None, None, 'x.AppImage', kind='file')
+        install_emulators.unpack(program, package, tmp / 'file')
+        self.assertTrue((tmp / 'file' / 'x.AppImage').is_file())
+        listed = list(install_emulators.files(tmp / 'file'))
+        self.assertEqual([entry[0] for entry in listed], ['x.AppImage'])
+        self.assertTrue(listed[0][2] & 0o100)
+        # A 7-Zip-style unpack lifts the single top folder, as Dolphin-x64/ in Dolphin's archive.
+        folder = tmp / 'lift'
+        (folder / 'Dolphin-x64' / 'Sys').mkdir(parents=True)
+        (folder / 'Dolphin-x64' / 'Dolphin.exe').write_bytes(b'MZ')
+        install_emulators._lift_single_folder(folder)
+        self.assertTrue((folder / 'Dolphin.exe').is_file() and (folder / 'Sys').is_dir())
 
 
 class MacBuildCheckTest(unittest.TestCase):

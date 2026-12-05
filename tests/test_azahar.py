@@ -201,7 +201,7 @@ class AzaharAutodetectTests(unittest.TestCase):
 
 
 PROMOTED = {'3ds-x', '3ds-y', '3ds-omega-ruby', '3ds-alpha-sapphire',
-            '3ds-sun', '3ds-moon', '3ds-ultra-moon'}
+            '3ds-sun', '3ds-moon', '3ds-ultra-moon', '3ds-zelda-link-between-worlds'}
 
 
 class AzaharCatalogueTests(unittest.TestCase):

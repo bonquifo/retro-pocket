@@ -1,4 +1,4 @@
-"""melonDS, the macOS DS emulator. The backend works with any melonDS, so this runs everywhere."""
+"""melonDS, the DS emulator. The backend works with any melonDS, so this runs everywhere."""
 import json
 import os
 from pathlib import Path
@@ -26,8 +26,8 @@ Path('report.json').write_text(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcw
 class MelonDSSettingsTest(unittest.TestCase):
     def test_keyboard_layout_uses_melonds_key_numbers(self):
         text = melonds_backend.settings_text(macos=False)
-        self.assertTrue(text.startswith('[Instance0.Keyboard]\n'))
-        values = dict(line.split(' = ') for line in text.splitlines()[1:])
+        self.assertTrue(text.startswith('[Instance0]\n[Instance0.Keyboard]\n'))
+        values = dict(line.split(' = ') for line in text.splitlines()[2:])
         self.assertEqual(values['A'], str(ord('X')))
         self.assertEqual(values['B'], str(ord('Z')))
         self.assertEqual(values['X'], str(ord('S')))
@@ -39,7 +39,7 @@ class MelonDSSettingsTest(unittest.TestCase):
         self.assertEqual(len(set(values.values())), 12)
 
     def test_macos_arrow_keys_carry_the_keypad_modifier(self):
-        values = dict(line.split(' = ') for line in melonds_backend.settings_text(macos=True).splitlines()[1:])
+        values = dict(line.split(' = ') for line in melonds_backend.settings_text(macos=True).splitlines()[2:])
         self.assertEqual(values['Up'], str(0x21000013))  # Qt reports arrows with KeypadModifier on macOS
         self.assertEqual(values['A'], str(ord('X')))
 
@@ -69,7 +69,24 @@ class MelonDSLaunchTest(unittest.TestCase):
         self.assertEqual(settings.read_text(), melonds_backend.settings_text())
         settings.write_text('[Instance0.Keyboard]\nA = 75\n')  # Remapped in melonDS: kept.
         self.run_melonds(program)
-        self.assertEqual(settings.read_text(), '[Instance0.Keyboard]\nA = 75\n')
+        # Kept, with the [Instance0] table melonDS needs added in front (see settings_text).
+        self.assertEqual(settings.read_text(), '[Instance0]\n[Instance0.Keyboard]\nA = 75\n')
+
+    @unittest.skipIf(support.WINDOWS, 'an AppImage is a Linux program')
+    def test_linux_appimage_keeps_settings_in_the_games_config_folder(self):
+        program = support.program(self.root / 'melonDS-x86_64.AppImage', REPORT.replace(
+            "'portable':", "'config': os.environ.get('XDG_CONFIG_HOME'), 'portable':"))
+        with patch('compat.WINDOWS', False), patch('compat.MACOS', False):
+            process = melonds_backend.start(program, self.rom, self.saves, online={'name': 'Ana', 'players': 3})
+            self.assertEqual(process.wait(timeout=10), 0)
+        profile = self.saves / 'melonds'
+        seen = json.loads((profile / 'report.json').read_text())
+        self.assertEqual(Path(seen['config']).resolve(), profile.resolve())
+        self.assertEqual(Path(seen['program']), program.resolve())  # The AppImage itself, not a copy
+        text = (profile / 'melonDS' / 'melonDS.toml').read_text()
+        self.assertIn('[Instance0.Keyboard]', text)
+        self.assertIn('PlayerName = "Ana"', text)
+        self.assertIn('HostNumPlayers = 3', text)
 
     def test_macos_app_bundle_is_copied_whole_with_settings_beside_it(self):
         bundle = self.root / 'emulators' / 'melonDS.app'

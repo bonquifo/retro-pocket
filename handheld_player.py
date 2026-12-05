@@ -1,7 +1,21 @@
-"""mGBA child entry point. The caller owns ROM verification and process monitoring."""
+"""Built-in player: one game in one libretro core, in its own window.
+
+Plays Game Boy, Game Boy Color and Game Boy Advance (mGBA; Gambatte and gpSP
+for link cable play), NES (Mesen), Super NES (Snes9x) and, online, Nintendo 64
+(ParaLLEl N64). Every system takes the shared keyboard layout (controls.LAYOUT)
+and can be played with the mouse on the on-screen pad.
+
+Online play (netplay.py) runs the same core on every computer in lockstep:
+each frame waits for every player's input, sent a few frames ahead. Link
+cable play instead connects the cores' own link ports through the host.
+
+The caller (emulator_worker.py) verifies the ROM and watches this process.
+"""
 
 import argparse
+from dataclasses import dataclass, field
 import faulthandler
+import json
 import os
 from pathlib import Path
 import signal
@@ -16,17 +30,18 @@ if __name__ == '__main__' and sys.stderr is not None:
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 import pygame as pg
 
-from controls import KEYS, MOUSE, active_buttons, pad_rects
+from controls import C_KEYS, DPAD_KEYS, KEYS, LAYOUT, MOUSE, pad_rects
 from viewport import WindowFrame, draw_fullscreen_icon, fit_rect, open_window, render_text, surface_point
 
 BG, SURFACE = '#121820', '#283546'
-INK, MUTED, ACCENT, DARK = '#f2f6fc', '#bac9da', '#a9ebad', '#123323'
+INK, MUTED, ACCENT, DARK, YELLOW = '#f2f6fc', '#bac9da', '#a9ebad', '#123323', '#e8c84a'
 W, H = 840, 620
 EXIT_RECT = (670, 12, 144, 40)
 SAVE_INTERVAL = 10
 HELP = 'Arrows: D-pad  •  X/Z: A/B  •  Q/W: L/R  •  Enter: Start  •  Right Shift: Select'
 HELP_NO_SHOULDERS = 'Arrows: D-pad  •  X/Z: A/B  •  Enter: Start  •  Right Shift: Select'
-NO_SHOULDER_PLATFORMS = {'GB', 'GBC'}  # The original Game Boy has no L or R button.
+NO_SHOULDER_PLATFORMS = {'GB', 'GBC', 'NES'}  # No L or R button on these.
+ANALOG_MAX = 0x7fff
 # Triangle points for the D-pad labels, as fractions of the button's half-size.
 # The default pygame font has no arrow glyphs, so the arrows are drawn.
 ARROWS = {
@@ -35,17 +50,131 @@ ARROWS = {
     'left': ((-.45, 0), (.3, -.5), (.3, .5)),
     'right': ((.45, 0), (-.3, -.5), (-.3, .5)),
 }
+DIRECTIONS = tuple(ARROWS)
+
+
+@dataclass(frozen=True)
+class System:
+    """How one console's controls reach the keyboard, the mouse and the core."""
+    keys: dict                 # pygame key name -> control
+    pad: dict                  # control -> (x, y, w, h) on the 840x620 layout
+    help: str
+    labels: dict = field(default_factory=dict)   # control -> label on the on-screen pad
+    retropad: dict = field(default_factory=dict)  # control -> RetroPad button, when not the same name
+    sticks: dict = field(default_factory=dict)    # control -> (stick, axis, direction)
+    core: str = 'mgba'          # The libretro core that plays it
+    save_format: str = 'mgba'
+
+
+def _handheld_pad(shoulders):
+    pad = pad_rects(W, H)
+    if not shoulders:
+        del pad['l'], pad['r']
+    return pad
+
+
+def _snes_pad():
+    pad = pad_rects(W, H)
+    cx, cy = W // 2, H - 149
+    pad.update({'x': (cx + 190, cy - 12, 46, 36), 'y': (cx + 140, cy + 30, 46, 36),
+                'a': (cx + 240, cy + 30, 46, 36), 'b': (cx + 190, cy + 72, 46, 36)})
+    return pad
+
+
+def _n64_pad():
+    base = pad_rects(W, H)
+    cx, cy = W // 2, H - 149
+    pad = {direction: base[direction] for direction in DIRECTIONS}  # The stick
+    pad.update({
+        'l': (cx - 111, cy, 43, 34), 'z': (cx - 24, cy, 48, 34), 'r': (cx + 40, cy, 43, 34),
+        'start': (cx - 38, cy + 76, 76, 34),
+        'b': (cx + 95, cy + 40, 45, 38), 'a': (cx + 145, cy + 70, 45, 38),
+        'c_up': (cx + 232, cy - 10, 40, 32), 'c_left': (cx + 190, cy + 28, 40, 32),
+        'c_right': (cx + 274, cy + 28, 40, 32), 'c_down': (cx + 232, cy + 66, 40, 32),
+    })
+    return pad
+
+
+_BASE_KEYS = dict(KEYS)  # Arrows, X/Z, Q/W, Enter and Right Shift (controls.LAYOUT)
+_NO_SHOULDER_KEYS = {key: control for key, control in KEYS.items() if control not in ('l', 'r')}
+
+SYSTEMS = {
+    'GB': System(_NO_SHOULDER_KEYS, _handheld_pad(False), HELP_NO_SHOULDERS),
+    'GBC': System(_NO_SHOULDER_KEYS, _handheld_pad(False), HELP_NO_SHOULDERS),
+    'GBA': System(_BASE_KEYS, _handheld_pad(True), HELP),
+    'NES': System(_NO_SHOULDER_KEYS, _handheld_pad(False), HELP_NO_SHOULDERS, core='mesen', save_format='raw'),
+    'SNES': System(
+        {**_BASE_KEYS, LAYOUT['x']: 'x', LAYOUT['y']: 'y'}, _snes_pad(),
+        'Arrows: D-pad  •  X/Z: A/B  •  S/A: X/Y  •  Q/W: L/R  •  Enter: Start  •  Right Shift: Select',
+        core='snes9x', save_format='raw'),
+    'N64': System(
+        {**{LAYOUT[d]: d for d in DIRECTIONS}, LAYOUT['a']: 'a', LAYOUT['b']: 'b', LAYOUT['y']: 'z',
+         LAYOUT['l']: 'l', LAYOUT['r']: 'r', LAYOUT['start']: 'start', 'd': 'half',
+         **{key: f'dpad_{d}' for d, key in DPAD_KEYS.items()}, **{key: f'c_{d}' for d, key in C_KEYS.items()}},
+        _n64_pad(),
+        'Arrows: stick (D: gently)  •  X/Z: A/B  •  A: Z  •  Q/W: L/R  •  I J K L: C  •  T F G H: D-pad  •  Enter: Start',
+        labels={'z': 'Z', 'c_up': 'C', 'c_down': 'C', 'c_left': 'C', 'c_right': 'C'},
+        # ParaLLEl N64's standard layout: N64 A and B on RetroPad B and Y, Z on L2, C buttons on the right stick.
+        retropad={'a': 'b', 'b': 'y', 'z': 'l2', **{f'dpad_{d}': d for d in DIRECTIONS}},
+        sticks={'up': (0, 1, -1), 'down': (0, 1, 1), 'left': (0, 0, -1), 'right': (0, 0, 1),
+                'c_up': (1, 1, -1), 'c_down': (1, 1, 1), 'c_left': (1, 0, -1), 'c_right': (1, 0, 1)},
+        core='parallel_n64', save_format='raw'),
+}
+# Link cable play swaps in a core that can talk to another copy of itself.
+LINK_CORES = {'GB': ('gambatte', 'gambatte'), 'GBC': ('gambatte', 'gambatte'), 'GBA': ('gpsp', 'gpsp')}
+CORE_OPTIONS = {
+    'parallel_n64': {
+        'parallel-n64-gfxplugin': 'angrylion',  # The software renderer: this player draws no OpenGL
+        'parallel-n64-angrylion-multithread': 'all threads',
+        'parallel-n64-angrylion-vioverlay': 'Filtered',
+        'parallel-n64-cpucore': 'dynamic_recompiler',
+        'parallel-n64-pak1': 'memory', 'parallel-n64-pak2': 'memory',
+        'parallel-n64-pak3': 'memory', 'parallel-n64-pak4': 'memory',
+    },
+    'gpsp': {'gpsp_rtc_time_source': 'system'},
+}
+
+
+def pad_state(system: System, controls):
+    """The RetroPad buttons and analog sticks for the held ``controls``: (buttons, analog)."""
+    buttons, analog = set(), {}
+    tilt = ANALOG_MAX // 2 if 'half' in controls else ANALOG_MAX
+    for control in controls:
+        stick = system.sticks.get(control)
+        if stick is not None:
+            index, axis, direction = stick
+            analog[(index, axis)] = analog.get((index, axis), 0) + direction * tilt
+        elif control != 'half':
+            buttons.add(system.retropad.get(control, control))
+    return frozenset(buttons), {key: value for key, value in analog.items() if value}
+
+
+def frame_surface(frame):
+    """A pygame surface showing a core's frame as it is in memory (no conversion), or None."""
+    from core import PIXEL_MASKS
+    raw, width, height, pitch, fmt = frame
+    bits, red, green, blue = PIXEL_MASKS[fmt]
+    surface = pg.Surface((pitch * 8 // bits, height), 0, bits, (red, green, blue, 0))
+    if surface.get_pitch() != pitch:
+        return None
+    surface.get_buffer().write(raw.ljust(pitch * height, b'\0'))
+    return surface.subsurface((0, 0, width, height))
 
 
 class Player:
-    def __init__(self, core, title, shoulders=True):
+    def __init__(self, core, title, shoulders=True, system=None, session=None):
         self.core = core
         self.title = title
-        self.shoulders = shoulders
-        self.help = HELP if shoulders else HELP_NO_SHOULDERS
+        if system is None:
+            system = SYSTEMS['GBA'] if shoulders else SYSTEMS['GB']
+        self.system = system
+        self.shoulders = 'l' in system.pad
+        self.help = system.help
+        self.session = session  # netplay: lockstep or link play, or None
         self.held_keys = set()
         self.held_mouse = {}
-        self.frame = None
+        self.frame = None         # (width, height, RGB bytes), from cores that only offer run()
+        self.image = None         # The last frame as a surface
         self.next_save = time.monotonic() + SAVE_INTERVAL
         pg.display.init()
         pg.font.init()
@@ -68,6 +197,7 @@ class Player:
             return
         self.layout_size = (width, height)
         scale = min(width / W, height / H, 2.5)
+
         def scaled(value):
             return max(1, round(value * scale))
 
@@ -78,8 +208,7 @@ class Player:
         self.exit_rect = pg.Rect(width - scaled(W - EXIT_RECT[0]), scaled(12), scaled(144), scaled(40))
         self.pads = {button: pg.Rect(width // 2 + round((x - W // 2) * scale),
                                      height - scaled(H - y), scaled(w), scaled(h))
-                     for button, (x, y, w, h) in pad_rects(W, H).items()
-                     if self.shoulders or button not in ('l', 'r')}
+                     for button, (x, y, w, h) in self.system.pad.items()}
         self.fullscreen_rect = pg.Rect(self.exit_rect.left - scaled(50), scaled(12), scaled(40), scaled(40))
         self.title_rect = (margin, scaled(22), max(0, self.fullscreen_rect.left - 2 * margin), scaled(36))
         self.status_rect = (margin, height - scaled(30), max(0, width - 2 * margin), scaled(24))
@@ -105,7 +234,7 @@ class Player:
             if event.key == pg.K_ESCAPE:
                 return False
             key = pg.key.name(event.key)
-            if key in KEYS:
+            if key in self.system.keys:
                 self.held_keys.add(key)
         elif event.type == pg.KEYUP:
             self.held_keys.discard(pg.key.name(event.key))
@@ -130,6 +259,11 @@ class Player:
             self.held_mouse.pop(event.button, None)
         return True
 
+    def controls(self):
+        """The controls held now, by keyboard and mouse."""
+        return {self.system.keys[key] for key in self.held_keys if key in self.system.keys} | set(
+            self.held_mouse.values())
+
     def draw(self, buttons):
         self.refresh_layout()
         self.screen.fill(BG)
@@ -138,18 +272,28 @@ class Player:
         pg.draw.rect(self.screen, SURFACE, self.fullscreen_rect, border_radius=10)
         draw_fullscreen_icon(self.screen, self.fullscreen_rect, INK, exit_icon=self.window_frame.fullscreen)
         pg.draw.rect(self.screen, '#080b10', self.area, border_radius=10)
-        if self.frame is not None:
+        image = self.image
+        if image is None and self.frame is not None:
             width, height, rgb = self.frame
+            image = pg.image.frombytes(rgb, (width, height), 'RGB')
+        if image is not None:
+            width, height = image.get_size()
+            aspect = getattr(self.core, 'geometry', (0, 0, 0))[2]
+            if aspect and aspect > 0:  # The console's shape, not its pixel count (SNES, N64)
+                width = round(height * aspect)
             self.picture = fit_rect((width, height), self.area.size).move(self.area.topleft)
             if self.picture.w and self.picture.h:
-                image = pg.image.frombytes(rgb, (width, height), 'RGB')
                 self.screen.blit(pg.transform.scale(image, self.picture.size), self.picture)
         for button, rect in self.pads.items():
+            pressed = button in buttons
             if button in ARROWS:
-                self.draw_arrow(rect, ARROWS[button], button in buttons)
+                self.draw_arrow(rect, ARROWS[button], pressed)
+            elif button.startswith('c_'):
+                self.draw_arrow(rect, ARROWS[button[2:]], pressed, YELLOW)
             else:
-                self.draw_button(rect, button.upper(), button in buttons)
-        self.text(self.save_status or self.audio_status or self.help, self.status_rect, 20, MUTED)
+                self.draw_button(rect, self.system.labels.get(button, button.upper()), pressed)
+        status = self.save_status or (self.session.status if self.session else '') or self.audio_status or self.help
+        self.text(status, self.status_rect, 20, MUTED)
         self.window_frame.draw_grip(self.screen)
         self.window.flip()
 
@@ -162,29 +306,54 @@ class Player:
         label = render_text(self.fonts[size], text, DARK if pressed else INK)
         self.screen.blit(label, label.get_rect(center=rect.center))
 
-    def draw_arrow(self, rect, points, pressed):
+    def draw_arrow(self, rect, points, pressed, color=INK):
         pg.draw.rect(self.screen, ACCENT if pressed else SURFACE, rect, border_radius=10)
         half = min(rect.w, rect.h) * .4
-        pg.draw.polygon(self.screen, DARK if pressed else INK,
+        pg.draw.polygon(self.screen, DARK if pressed else color,
                         [(rect.centerx + x * half, rect.centery + y * half) for x, y in points])
 
+    def show_frame(self):
+        raw = self.core.frame()
+        if raw is not None:
+            self.image = frame_surface(raw)
+            if self.image is None:  # A pitch pygame can't take as it is: convert
+                self.frame = self.core.frame_rgb()
+
     def step(self, buttons):
-        frame = self.core.run(buttons)
-        if frame is not None:
-            self.frame = frame
-        if self.core.audio and self.channel is not None and self.channel.get_queue() is None:
-            chunk = pg.mixer.Sound(buffer=bytes(self.core.audio))
+        """Run what is due this tick: one frame, none while online play waits, or two to catch up."""
+        core = self.core
+        if self.session is not None:
+            for _ in range(self.session.frames_due()):
+                inputs = self.session.exchange(pad_state(self.system, buttons))
+                if inputs is None:
+                    break
+                for port, (pressed, analog) in inputs.items():
+                    core.set_input(port, pressed, analog)
+                core.advance()
+                self.session.after_frame(core)
+            self.show_frame()
+        elif hasattr(core, 'set_input'):
+            pressed, analog = pad_state(self.system, buttons)
+            core.set_input(0, pressed, analog)
+            core.advance()
+            self.show_frame()
+        else:  # A core with only run(): handhelds' buttons by name
+            frame = core.run(buttons)
+            if frame is not None:
+                self.frame = frame
+        if core.audio and self.channel is not None and self.channel.get_queue() is None:
+            chunk = pg.mixer.Sound(buffer=bytes(core.audio))
             if self.channel.get_busy():
                 self.channel.queue(chunk)
             else:
                 self.channel.play(chunk)
-        self.core.audio.clear()
+        core.audio.clear()
 
         now = time.monotonic()
         if now >= self.next_save:
             self.next_save = now + SAVE_INTERVAL
             try:
-                self.core.save()
+                core.save()
                 self.save_status = ''
             except OSError as exc:
                 self.save_status = f'Could not save: {exc}'
@@ -197,7 +366,9 @@ class Player:
             for event in pg.event.get():
                 if not self.handle_event(event):
                     return
-            buttons = active_buttons(self.held_keys, self.held_mouse)
+            if self.session is not None and self.session.finished:
+                return
+            buttons = self.controls()
             self.step(buttons)
             self.draw(buttons)
             clock.tick(fps)
@@ -211,16 +382,17 @@ def absolute_path(value):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Play a staged ROM in a separate mGBA window')
+    parser = argparse.ArgumentParser(description='Play a staged ROM in its own window')
     parser.add_argument('rom', metavar='ABS_STAGED_ROM', type=absolute_path)
     parser.add_argument('core', metavar='ABS_CORE', type=absolute_path)
     parser.add_argument('save_dir', metavar='ABS_SAVEDIR', type=absolute_path)
     parser.add_argument('title', metavar='TITLE')
-    parser.add_argument('--platform', help='catalogue platform (GB/GBC hide the L and R buttons)')
+    parser.add_argument('--platform', help='catalogue platform: GB, GBC, GBA, NES, SNES or N64')
+    parser.add_argument('--online', help='online play: JSON from the lobby (netplay.py)')
     args = parser.parse_args(argv)
     try:
-        play(args.rom, args.core, args.save_dir, args.title,
-             shoulders=args.platform not in NO_SHOULDER_PLATFORMS)
+        online = json.loads(args.online) if args.online else None
+        play(args.rom, args.core, args.save_dir, args.title, platform=args.platform, online=online)
     except Exception as exc:
         traceback.print_exc()
         print(f'RETRO_POCKET_ERROR: {exc}', file=sys.stderr)
@@ -238,22 +410,55 @@ def _exit_on_signal(signum, frame):
 _STOP_SIGNALS = tuple(getattr(signal, name) for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK') if hasattr(signal, name))
 
 
-def play(rom_path, core_path, save_dir, title, shoulders=True):
+def open_core(rom_path, core_path, save_dir, platform, online=None):
+    """The core for this game, with its save format and options."""
     from core import Core
+    system = SYSTEMS.get(platform)
+    name = Path(core_path).name.split('_libretro')[0]
+    if platform is None or (system is not None and system.core == 'mgba' and name == 'mgba' and not online):
+        return Core(rom_path.read_bytes(), str(core_path), save_dir)  # mGBA, as always
+    save_format = system.save_format if system else 'raw'
+    if name in ('gambatte', 'gpsp'):
+        save_format = name  # The same cartridge.sav, converted for the core
+    if online and online.get('mode') == 'lockstep' and online.get('slot', 0) != 0:
+        save_format = None  # A guest plays the host's game: its own save stays untouched
+    options = dict(CORE_OPTIONS.get(name, {}))
+    if online:
+        options.update(online.get('options', {}))
+    needs_path = name in ('gpsp',)
+    return Core(None if needs_path else rom_path.read_bytes(), str(core_path), save_dir,
+                path=rom_path, options=options, save_format=save_format,
+                username=(online or {}).get('name', 'Player'))
 
-    core = Core(rom_path.read_bytes(), str(core_path), save_dir)
+
+def play(rom_path, core_path, save_dir, title, shoulders=True, platform=None, online=None):
+    session = None
+    if online:
+        import netplay
+        session = netplay.connect(online)  # Before the core: link play may need its relay running
+    try:
+        core = open_core(rom_path, core_path, save_dir, platform, online)
+    except BaseException:
+        if session is not None:
+            session.close()
+        raise
+    system = SYSTEMS.get(platform) or (SYSTEMS['GBA'] if shoulders else SYSTEMS['GB'])
     # Logout, shutdown or a polite kill must not drop up to SAVE_INTERVAL
     # seconds of progress. Force close (SIGKILL, or ending the process tree on Windows) still can.
     previous = {s: signal.signal(s, _exit_on_signal) for s in _STOP_SIGNALS}
     try:
         try:
-            Player(core, title, shoulders).run()
+            if session is not None:
+                session.start(core)
+            Player(core, title, system=system, session=session).run()
         finally:
             core.save()
     finally:
         try:
             for number, handler in previous.items():
                 signal.signal(number, handler)
+            if session is not None:
+                session.close()
             core.close()
         finally:
             render_text.cache_clear()

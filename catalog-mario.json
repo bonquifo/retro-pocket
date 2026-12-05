@@ -27,5 +27,165 @@
         "sha1": "3f319ae697533a255a1003d09202379d78d5a2e0"
       }
     ]
+  },
+  {
+    "id": "snes-super-mario-world",
+    "title": "Super Mario World",
+    "series": "Mario",
+    "platform": "SNES",
+    "year": 1990,
+    "players": 2,
+    "variants": [
+      {
+        "label": "USA (copier header)",
+        "size": 524800,
+        "sha1": "553cf42f35acf63028a369608742bb5b913c103f"
+      },
+      {
+        "label": "USA",
+        "size": 524288,
+        "sha1": "6b47bb75d16514b6a476aa0c73a683a2a4c18765"
+      },
+      {
+        "label": "Europe",
+        "size": 524288,
+        "sha1": "56265120a74b55260ff7cacc00da1f21cbcb64f4"
+      },
+      {
+        "label": "Europe (Rev 1)",
+        "size": 524288,
+        "sha1": "46bf36be1c3a2ce9de7581323370bd2d891ad5a1"
+      }
+    ]
+  },
+  {
+    "id": "nds-new-super-mario-bros",
+    "title": "New Super Mario Bros.",
+    "series": "Mario",
+    "platform": "NDS",
+    "year": 2006,
+    "players": 2,
+    "variants": [
+      {
+        "label": "USA, Australia",
+        "size": 33554432,
+        "sha1": "a22713711b5cd58dfbafc9688dadea66c59888ce"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 33554432,
+        "sha1": "b0f7886720e842ed922569e1bb5c39c0fa090331"
+      },
+      {
+        "label": "Japan",
+        "size": 33554432,
+        "sha1": "2b1d4c6aeafdd163af34a7b1281caece834a8f57"
+      },
+      {
+        "label": "Korea",
+        "size": 33554432,
+        "sha1": "dcb195f10fc08e028004301af1b0b59f535192e6"
+      }
+    ]
+  },
+  {
+    "id": "nds-mario-kart-ds",
+    "title": "Mario Kart DS",
+    "series": "Mario",
+    "platform": "NDS",
+    "year": 2005,
+    "players": 8,
+    "variants": [
+      {
+        "label": "USA, Australia (En,Fr,De,Es,It)",
+        "size": 33554432,
+        "sha1": "691e00d9a5dd80b04f80cc7559503e8b06848785"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 33554432,
+        "sha1": "ce97d9b43f0d3ca0d48b781983e8a16f6393378f"
+      },
+      {
+        "label": "Japan",
+        "size": 33554432,
+        "sha1": "a4c790b6cd1e45a9728001081845c17f06985a17"
+      },
+      {
+        "label": "Korea",
+        "size": 33554432,
+        "sha1": "473bb49ff114d9204aa3ea4fef052b786db7a615"
+      }
+    ]
+  },
+  {
+    "id": "nds-mario-party-ds",
+    "title": "Mario Party DS",
+    "series": "Mario",
+    "platform": "NDS",
+    "year": 2007,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA",
+        "size": 33554432,
+        "sha1": "ef7947a543a3b2aa138576506474e6c4ac317141"
+      },
+      {
+        "label": "USA (Rev 1)",
+        "size": 33554432,
+        "sha1": "34f218eff027e34b0fd29756fc14cc691f937409"
+      },
+      {
+        "label": "USA (Rev 2)",
+        "size": 33554432,
+        "sha1": "96054049ac831720f1c7c63023cf18907352d45c"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 33554432,
+        "sha1": "e93dc79a70ceb9ac84e1b307ba47253b75c5d2cb"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It) (Rev 1)",
+        "size": 33554432,
+        "sha1": "1ee9f843a14b4a92527f97e76b260fc908843c80"
+      },
+      {
+        "label": "Japan",
+        "size": 33554432,
+        "sha1": "60171f1e48c4d30e5d31ede24d958a2164069f1b"
+      },
+      {
+        "label": "Japan (Rev 1)",
+        "size": 33554432,
+        "sha1": "fd2ab417eb2c64aad555564e1883249aa0919a90"
+      },
+      {
+        "label": "Japan (Rev 2)",
+        "size": 33554432,
+        "sha1": "3a1e8842fc0b5d2af2978170a2822512e10a223c"
+      }
+    ]
+  },
+  {
+    "id": "nds-mario-sonic-olympics",
+    "title": "Mario & Sonic at the Olympic Games",
+    "series": "Mario",
+    "platform": "NDS",
+    "year": 2008,
+    "players": 4,
+    "variants": [
+      {
+        "label": "USA (En,Fr,De,Es,It)",
+        "size": 134217728,
+        "sha1": "332fd21fa2d640a38e43da4f3a5eec446eff3bc0"
+      },
+      {
+        "label": "Europe (En,Fr,De,Es,It)",
+        "size": 134217728,
+        "sha1": "b784820f6fd81b62746db32b6b026384d55f04e7"
+      }
+    ]
   }
 ]

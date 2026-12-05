@@ -10,7 +10,7 @@ the mGBA core's nightly build) and written straight into the zip:
       Retro Pocket.cmd     starts the library (no console window)
       app.py ...           Retro Pocket and its catalogue
       python/              relocatable CPython 3.12 with pygame-ce
-      emulators/           mGBA core, DeSmuME, Mupen64Plus, Azahar
+      emulators/           libretro cores, melonDS, DeSmuME, Mupen64Plus, Azahar, Dolphin, Cemu
       roms/                put your game dumps here
 
 Unzip it anywhere and double-click "Retro Pocket.cmd": no Python, setup or
@@ -82,7 +82,7 @@ def verify(zip_path: Path):
                 if machine != 0x8664:
                     problems.append(f'not a 64-bit x86 Windows binary: {name}')
     if problems:
-        raise ValueError(f'{zip_path.name}:\n  ' + '\n  '.join(problems[:20]))
+        raise ValueError(f'{zip_path.name}:\n  ' + '\n  '.join(problems[:40]))
 
 
 def build(output: Path):

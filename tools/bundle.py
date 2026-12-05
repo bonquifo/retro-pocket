@@ -99,9 +99,10 @@ def build_info(kind, asset):
 # Retro Pocket's own files in a build: the program and its catalogue.
 APP_FILES = ('*.py', 'catalog*.json', 'covers-index.json', 'README.md', 'SOURCES*.md')
 PYTHON_VERSION = (3, 12)  # Of the Python inside the Windows and macOS builds
-ROMS_README = ('Put your own game dumps here (any subfolder is fine): .gb, .gbc, .gba, .nds, .z64,\n'
-               '.min, uncompressed GameCube .iso, or decrypted 3DS .3ds. Retro Pocket recognises them\n'
-               'by their contents, so the file names don\'t matter. See README.md.\n')
+ROMS_README = ('Put your own game dumps here (any subfolder is fine): .gb, .gbc, .gba, .nes, .sfc/.smc,\n'
+               '.nds, .z64, .min, GameCube and Wii .iso or .rvz, decrypted 3DS .3ds/.cci, Wii U .wua\n'
+               'and Switch .nsp/.xci. Retro Pocket recognises them by their contents, so the file\n'
+               'names don\'t matter. See README.md.\n')
 
 
 def retro_pocket_files(exclude=(), extra=()):
@@ -196,6 +197,29 @@ def add_emulators(out: Archive, platform: str, base: str):
         if package.sha256 is None:
             print(f'  {name}: unpinned nightly build, SHA-256 {digest}')
         found = False
+        if package.kind != 'zip':  # 7-Zip, disk image or single program: unpack once, then add the files
+            unpacked = CACHE / 'unpacked' / f'{name}-{(package.sha256 or digest)[:16]}'
+            if not (unpacked / package.check).is_file():
+                if unpacked.exists():
+                    import shutil
+                    shutil.rmtree(unpacked)
+                unpacked.parent.mkdir(parents=True, exist_ok=True)
+                emulators.unpack(archive_path, package, unpacked)
+            for relative, path, mode, link in emulators.files(unpacked):
+                target = f'{base}/{name}/{relative}'
+                if link is not None:
+                    out.link(target, link)
+                    continue
+                data = path.read_bytes()
+                if relative == package.check:
+                    found = True
+                    if package.arch and package.arch not in emulators.header_architectures(data[:4096]):
+                        raise ValueError(f'{name}: {package.check} is not built for {package.arch}')
+                out.file(target, data, mode)
+            if not found:
+                raise ValueError(f'{name}: the archive has no {package.check}')
+            out.file(f'{base}/{name}/{emulators.MARKER}', (package.sha256 or digest).encode())
+            continue
         with zipfile.ZipFile(archive_path) as archive:
             for entry in emulators.entries(archive):
                 path = f'{base}/{name}/{entry.path}'

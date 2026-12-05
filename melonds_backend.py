@@ -1,4 +1,4 @@
-"""Start melonDS (the Nintendo DS emulator on macOS) for one game, with its own settings.
+"""Start melonDS (the Nintendo DS emulator) for one game, with its own settings.
 
 ds.py verifies and stages the ROM, then calls start(). melonDS keeps its
 settings (melonDS.toml) in a "portable" folder beside its program, or beside
@@ -10,6 +10,7 @@ runs its own copy of melonDS, made of hard links, inside its save folder:
     saves/<game>/melonds/melonDS.app  the game's linked copy of melonDS
     saves/<game>/melonds/portable/    its settings
 """
+import os
 from pathlib import Path
 import subprocess
 
@@ -38,8 +39,12 @@ def key_value(key, macos=None):
 
 
 def settings_text(macos=None):
-    """A first melonDS.toml: the keyboard layout for the first emulator instance."""
-    lines = ['[Instance0.Keyboard]']
+    """A first melonDS.toml: the keyboard layout for the first emulator instance.
+
+    [Instance0] comes first: melonDS can't write its settings back (and stops
+    when it opens a game) if that table only exists through [Instance0.Keyboard].
+    """
+    lines = ['[Instance0]', '[Instance0.Keyboard]']
     lines += [f'{name} = {key_value(LAYOUT[button], macos)}' for name, button in _BUTTONS.items()]
     return '\n'.join(lines) + '\n'
 
@@ -58,18 +63,48 @@ def profile_folder(directory: Path) -> Path:
     return directory / 'melonds'
 
 
-def start(executable: Path, staged: Path, directory: Path) -> subprocess.Popen:
+def _toml_string(text):
+    return '"' + ''.join(c for c in text if c.isprintable() and c not in '"\\')[:20] + '"'
+
+
+def online_settings(online) -> dict:
+    """melonDS.toml values for local wireless play: the player's name and the room size."""
+    return {'LAN': {'PlayerName': _toml_string(online.get('name', 'Player') or 'Player'),
+                    'HostNumPlayers': str(max(2, min(16, int(online.get('players', 2)))))}}
+
+
+def _write_settings(folder: Path, online=None):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        with (folder / _SETTINGS).open('x', encoding='utf-8') as output:
+            output.write(settings_text())
+    except FileExistsError:
+        # Keep the player's settings, controls included, across launches; repair a
+        # first file from before [Instance0] was written (see settings_text).
+        path = folder / _SETTINGS
+        text = path.read_text(encoding='utf-8', errors='replace')
+        if '[Instance0]' not in text.splitlines():
+            path.write_text('[Instance0]\n' + text, encoding='utf-8')
+    if online:
+        compat.update_ini(folder / _SETTINGS, online_settings(online))
+
+
+def start(executable: Path, staged: Path, directory: Path, online=None) -> subprocess.Popen:
     """Run this game's own copy of melonDS on the verified ROM ``staged``."""
     profile = profile_folder(directory)
     portable = profile / 'portable'
     if compat.is_link(profile) or compat.is_link(portable):
         raise ValueError('melonDS profile must not be a symlink')
+    executable = Path(executable)
+    if not (compat.WINDOWS or compat.MACOS) and (executable.suffix == '.AppImage'
+                                                 or executable.parts[1:2] in (('usr',), ('app',))):
+        # Linux: an AppImage (or a distribution's melonDS) can't have a folder beside its
+        # program, so melonDS's settings folder ($XDG_CONFIG_HOME/melonDS) is the game's own.
+        _write_settings(profile / 'melonDS', online)
+        env = compat.appimage_env() if executable.suffix == '.AppImage' else dict(os.environ)
+        env['XDG_CONFIG_HOME'] = str(profile)
+        return compat.popen([executable, str(staged)], cwd=profile, env=env)
     files, program = _program_files(executable)
     compat.private_install(files, profile)
-    portable.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        with (portable / _SETTINGS).open('x', encoding='utf-8') as output:
-            output.write(settings_text())
-    except FileExistsError:
-        pass  # Keep the player's settings, controls included, across launches.
+    _write_settings(portable, online)
     return compat.popen([profile / program, str(staged)], cwd=profile)
