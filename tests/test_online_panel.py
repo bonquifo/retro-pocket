@@ -107,6 +107,41 @@ class TestJoining(unittest.TestCase):
             hub.assert_called_once()
             self.assertEqual(self.panel.view, 'hosting')
 
+    def test_joining_waits_for_windows_setup_too(self):
+        """A friend who only joins sets Windows up the same way: its emulators then play without Windows
+        stopping them to ask, and the setup names each online game's own emulator copy."""
+        firewall = self.panel.firewall
+        firewall.state, firewall.busy = 'missing', False
+        kart = {'id': 'nds-kart', 'title': 'Kart', 'platform': 'NDS', 'players': 4}
+        solo = {'id': 'nds-solo', 'title': 'Solo', 'platform': 'NDS', 'players': 1}
+        self.panel.app.library.games = [kart, solo]
+        lobby.Guest.return_value.configure_mock(closed=False, connected=False, state=None, error='', started=[])
+        with mock.patch.object(netguard.compat, 'WINDOWS', True), mock.patch.object(firewall, 'setup') as setup:
+            self.panel.address = self.code
+            self.panel.join()
+            self.assertEqual(self.panel.view, 'preparing')
+            lobby.Guest.assert_not_called()
+            self.panel.preparing -= online_panel.SETUP_PAUSE
+            self.panel.update()
+            setup.assert_called_once_with(self.root / 'saves', [kart])  # Games that play online
+            firewall.asked = True
+            self.panel.update()
+            lobby.Guest.assert_called_once()
+            self.assertEqual(lobby.Guest.call_args.kwargs['key'], self.key)
+            self.assertEqual(self.panel.view, 'joining')
+
+    def test_cancelling_the_setup_forgets_the_room(self):
+        firewall = self.panel.firewall
+        firewall.state, firewall.busy = 'missing', False
+        with mock.patch.object(netguard.compat, 'WINDOWS', True), mock.patch.object(firewall, 'setup'):
+            self.panel.address = self.code
+            self.panel.join()
+            self.panel.leave()  # Cancel
+            firewall.asked = True
+            self.panel.update()
+        lobby.Guest.assert_not_called()
+        self.assertEqual(self.panel.view, 'menu')
+
     def test_hosting_when_all_is_set(self):
         for state in ('on', 'off', None, 'none'):  # Set up, firewall off, couldn't tell, not Windows
             self.panel.firewall.state, self.panel.firewall.busy = state, False
@@ -136,6 +171,18 @@ class TestJoining(unittest.TestCase):
         self.panel.update()
         self.assertIn('setting up', self.panel.message)
         self.assertEqual(self.panel.firewall.message, '')
+
+    def test_a_ds_guest_picks_the_hosts_game_by_name(self):
+        """The guide names the game the guest's Retro Pocket lists in melonDS (lobby.melonds_announcement)."""
+        self.panel.mode = 'melonds'
+        self.panel.app.wrapped.return_value = 130  # Where the next line goes
+        self.panel.guest = mock.Mock(state={'host': 'Ana', 'game': 'Test Kart', 'members': []}, member=1, error='')
+        self.panel.draw_joined(100)
+        guide = self.panel.app.wrapped.call_args_list[-1].args[0]
+        self.assertIn("pick Ana's game", guide)
+        self.assertIn(b"Ana's game", lobby.melonds_announcement('Ana', 1))
+        self.assertNotIn('127.0.0.1', guide)
+
 
 if __name__ == '__main__':
     unittest.main()

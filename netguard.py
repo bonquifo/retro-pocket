@@ -354,10 +354,12 @@ RULE_IN = 'RetroPocket-EmulatorPorts-In'
 RULE_OUT = 'RetroPocket-MelonDSAnnouncements-Out'
 RULE_ROOMS = 'RetroPocket-Rooms-'  # + TCP or UDP + this program's digest: each copy of Retro Pocket has its own
 RULE_EMULATOR = 'RetroPocket-Emulator-'  # + the emulator program's digest
-# The emulators Retro Pocket brings, which run from where they are. A rule naming one keeps Windows from
-# stopping the game to ask about it, and other devices from it on any port. (Azahar runs from a copy
-# in each game's folder, so it has the port rule alone.)
-EMULATOR_PROGRAMS = (Path('dolphin') / 'Dolphin.exe', Path('melonds') / 'melonDS.exe')
+RULE_GAMES = 'RetroPocket-Game-'  # + the saves folder's digest + a number: a game's own copy of its emulator
+# A rule naming a program keeps Windows from stopping its game to ask about it, and other devices from
+# it on any port. Dolphin runs from where Retro Pocket put it; melonDS and Azahar run from a copy in each
+# game's save folder, which Windows knows as a program of its own (game_programs).
+EMULATOR_PROGRAMS = (Path('dolphin') / 'Dolphin.exe',)
+COMMAND_LIMIT = 30000  # Characters: Windows takes 32767 on a command line
 _firewall_state = None             # The last firewall_state(), for guards
 
 
@@ -391,6 +393,50 @@ def _emulator_rules(emulators=None):
                      f"-Program {_quoted(path)} -Profile Any -DisplayName "
                      f"{_quoted(f'Retro Pocket: {path.stem} plays online only through rooms')} | Out-Null")
     return '\n'.join(lines)
+
+
+def _game_rules(saves, programs):
+    """PowerShell replacing the rules for the games' own emulator copies (``programs``, in ``saves``)."""
+    saves = Path(saves).resolve()
+    relative = []
+    for path in programs:
+        try:
+            relative.append(str(Path(path).relative_to(saves)))
+        except ValueError:
+            continue  # Not a game's copy: only those under the saves folder get rules here
+    prefix = f'{RULE_GAMES}{_digest(saves)}-'
+    lines = [f'$saves = {_quoted(saves)}',
+             "Get-NetFirewallRule -Group 'Retro Pocket' -ErrorAction SilentlyContinue |",
+             f'  Where-Object {{ $_.Name -like {_quoted(prefix + "*")} }} | Remove-NetFirewallRule',
+             '$number = 0',
+             f"foreach ($relative in @({','.join(_quoted(path) for path in relative)})) {{",
+             '  $number++',
+             '  $path = Join-Path $saves $relative',
+             f"  New-NetFirewallRule -Name ({_quoted(prefix)} + $number) -Group 'Retro Pocket' -Direction Inbound "
+             "-Action Block -Program $path -Profile Any -DisplayName ('Retro Pocket: ' + "
+             "[IO.Path]::GetFileNameWithoutExtension($path) + ' plays online only through rooms') | Out-Null",
+             '}']
+    return '\n'.join(lines)
+
+
+def game_programs(saves, games):
+    """Windows: the program each of ``games`` (those that play online) runs as, if its emulator runs
+    from a copy in the game's save folder (compat.private_install): melonDS for DS games, Azahar for 3DS."""
+    import azahar_backend
+    import ds
+    finders = {'NDS': ds.windows_program, '3DS': azahar_backend.windows_program}
+    programs = []
+    for game in games:
+        finder = finders.get(game.get('platform'))
+        if finder is None:
+            continue
+        try:
+            path = finder(Path(saves) / game['id'], game['id'])
+        except (OSError, ValueError, KeyError):
+            continue  # Its emulator isn't installed, or the game's entry is odd
+        if path is not None:
+            programs.append(path)
+    return programs
 
 
 def _quoted(text):
@@ -446,12 +492,15 @@ New-NetFirewallRule -Name %(out)s -Group 'Retro Pocket' -Direction Outbound -Act
   -DisplayName 'Retro Pocket: melonDS games are not announced on the network' `
   -Description 'melonDS announces the games it hosts to every device on the network; Retro Pocket rooms do not need that.' | Out-Null
 %(emulators)s
+%(games)s
 '''
 
 
-def _script(template, path, emulators=None):
+def _script(template, path, emulators=None, saves=None, programs=()):
+    setup = template is _SETUP_SCRIPT
     return template % {
-        'emulators': _emulator_rules(emulators) if template is _SETUP_SCRIPT else '',
+        'emulators': _emulator_rules(emulators) if setup else '',
+        'games': _game_rules(saves, programs) if setup and saves is not None and programs else '',
         'program': _quoted(path), 'in': _quoted(RULE_IN), 'out': _quoted(RULE_OUT),
         'tcp': _quoted(_rooms_rule('TCP', path)), 'udp': _quoted(_rooms_rule('UDP', path)),
         'rooms': f'{ROOM_PORTS[0]}-{ROOM_PORTS[1]}', 'ports': ','.join(str(p) for p in ALL_PORTS),
@@ -496,14 +545,25 @@ def read_state(data):
 DECLINED = "Windows wasn't allowed to set up online play"
 
 
-def setup_windows(path=None, timeout=120):
-    """Windows: add the rules (Windows asks the player for permission first). Returns None when done,
-    else what went wrong, for the player."""
+def setup_parameters(path=None, saves=None, programs=()):
+    """PowerShell's command line for setup_windows, with as many of the games' ``programs`` as fit."""
+    programs = list(programs)
+    while True:
+        parameters = ('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand '
+                      + _encoded(_script(_SETUP_SCRIPT, path or program(), saves=saves, programs=programs)))
+        if len(parameters) + len(str(_powershell())) < COMMAND_LIMIT or not programs:
+            return parameters, len(programs)
+        programs = programs[:len(programs) * 3 // 4]  # Games past these: Windows may ask about them once
+
+
+def setup_windows(path=None, timeout=120, saves=None, programs=()):
+    """Windows: add the rules (Windows asks the player for permission first). ``programs`` are the
+    games' own emulator copies in ``saves`` (game_programs). Returns None when done, else what went
+    wrong, for the player."""
     import _win32
-    parameters = ('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand '
-                  + _encoded(_script(_SETUP_SCRIPT, path or program())))
+    parameters, count = setup_parameters(path, saves, programs)
     try:
-        code = _win32.run_elevated(_powershell(), parameters, timeout)
+        code = _win32.run_elevated(_powershell(), parameters, timeout + count)  # A rule takes a moment
     except OSError as exc:
         return f"Windows couldn't finish setting up online play ({exc})"
     if code is None:
@@ -538,7 +598,9 @@ class Firewall:
         """Whether setting up would help: Windows, and the rules aren't all there."""
         return compat.WINDOWS and self.state == 'missing'
 
-    def setup(self):
+    def setup(self, saves=None, games=()):
+        """Ask Windows to set up online play; ``games`` (in the library's ``saves`` folder) are those
+        that play online, whose own emulator copies get rules too."""
         if not compat.WINDOWS or self.busy:
             return
         self.busy = True
@@ -546,7 +608,8 @@ class Firewall:
 
         def work():
             try:
-                problem = setup_windows()
+                programs = game_programs(saves, games) if saves is not None else ()
+                problem = setup_windows(saves=saves, programs=programs)
                 self.message = '' if problem in (None, DECLINED) else problem  # A no shows in the room
                 self.state = firewall_state()
             finally:

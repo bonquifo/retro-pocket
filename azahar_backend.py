@@ -199,6 +199,11 @@ def _program_files(executable: Path):
     return sorted(found.items())
 
 
+def windows_program(save_dir: Path, game_id: str) -> Path:
+    """The program a 3DS game runs as on Windows: its own copy of Azahar (launch)."""
+    return save_dir.resolve() / 'azahar' / game_id / _find_executable().name
+
+
 def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
     """Launch an already verified local image and return the emulator process.
 

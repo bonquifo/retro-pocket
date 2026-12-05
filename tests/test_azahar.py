@@ -261,13 +261,19 @@ class AzaharWorkerTests(unittest.TestCase):
             exe = support.program(d / 'azahar', (
                 'import sys\nfrom pathlib import Path\n'
                 'rom = Path(sys.argv[1])\n'
-                'Path("seen.txt").write_text(f"{rom.name} {rom.read_bytes().decode()}")\n'))
+                'Path("seen.txt").write_text(f"{rom.name} {rom.read_bytes().decode()}")\n'
+                'Path("program.txt").write_text(str(Path(sys.argv[0]).resolve()))\n'))
             with patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(exe)}):
                 self.assertEqual(emulator_worker.run_game(library, '3ds-test'), 0)
             saves = d / 'data' / 'saves' / '3ds-test'
             self.assertEqual((saves / 'azahar' / '3ds-test' / 'seen.txt').read_text(),
                              '3ds-test.3ds 3ds image bytes')
             self.assertEqual(list(saves.glob(emulator_worker.SNAPSHOT_PREFIX + '*')), [])
+            if support.WINDOWS:  # The program Windows's setup names for this game (netguard.game_programs)
+                import azahar_backend
+                with patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(exe)}):
+                    named = azahar_backend.windows_program(saves, '3ds-test')
+                self.assertEqual(Path((saves / 'azahar' / '3ds-test' / 'program.txt').read_text()), named)
 
 
 class AzaharControlsTest(unittest.TestCase):

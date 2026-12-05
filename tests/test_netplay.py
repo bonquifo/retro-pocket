@@ -584,6 +584,45 @@ class TestTunnel(unittest.TestCase):
         could make Windows ask about Retro Pocket in the middle of joining."""
         self.assertEqual(bool(netguard.GUEST_PORTS), netguard.compat.MACOS)
 
+    def test_the_guests_melonds_lists_the_hosts_game(self):
+        """Join LAN game on the guest's computer shows "Ana's game" at 127.0.0.1: the tunnel to Ana's melonDS."""
+        melonds = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # The guest's melonDS, on Join LAN game
+        self.addCleanup(melonds.close)
+        melonds.bind(('127.0.0.1', 0))
+        melonds.settimeout(5)
+        guest = lobby.Guest.__new__(lobby.Guest)  # Joined a room on another computer
+        guest.__dict__.update(address=('192.0.2.7', 47630), port=47630, key=None, closed=False, tunnel=None,
+                              guard=None, front=None, _emulator=None, _lock=threading.Lock(), sock=None,
+                              state={'host': 'Ana', 'players': 2, 'members': []})
+        self.addCleanup(guest._close_tunnel)
+        with mock.patch.object(netguard, 'MELONDS_DISCOVERY', melonds.getsockname()[1]), \
+                mock.patch.object(lobby, 'ANNOUNCE_EVERY', 0.05):
+            guest.online_settings({'mode': 'melonds', 'slot': 1})
+            first, source = melonds.recvfrom(256)
+            second, _ = melonds.recvfrom(256)
+            guest._close_tunnel()  # The game ended
+            time.sleep(0.2)
+            melonds.setblocking(False)
+            try:
+                while melonds.recvfrom(256):
+                    pass
+            except BlockingIOError:
+                pass
+            time.sleep(0.2)
+            self.assertRaises(BlockingIOError, melonds.recvfrom, 256)  # Not listed once it's over
+        self.assertEqual(source[0], '127.0.0.1')  # melonDS connects to whoever announced the game
+        self.assertEqual(len(first), 80)  # melonDS skips anything shorter
+        magic, version, tick, name, players, most, status = struct.unpack('<III64sBBBx', first)
+        self.assertEqual((magic, version, name.rstrip(b'\0'), players, most, status),
+                         (0x444E414C, 1, b"Ana's game", 1, 2, 0))
+        self.assertGreater(struct.unpack('<III', second[:12])[2], tick)  # melonDS keeps only newer ones
+
+    def test_a_long_name_in_melonds_list(self):
+        data = lobby.melonds_announcement('Zoë' * 30, 2 ** 32 + 5, most=40)
+        _, _, tick, name, players, most, _ = struct.unpack('<III64sBBBx', data)
+        self.assertEqual((tick, players, most, name[63]), (5, 1, 16, 0))  # 16 players at most; ends in a zero
+        self.assertTrue(name.rstrip(b'\0').decode().startswith('ZoëZoë'))  # Cut between characters
+
 
 if __name__ == '__main__':
     unittest.main()

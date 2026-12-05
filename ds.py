@@ -178,6 +178,16 @@ def _windows_profile(executable: Path, directory: Path) -> Path:
     return profile / executable.name
 
 
+def windows_program(save_dir: Path, game_id: str):
+    """The program a DS game plays online with on Windows: its own copy of melonDS (launch), or None
+    (DeSmuME has no online play)."""
+    executable = _find_executable()
+    if not is_melonds(executable):
+        return None
+    import melonds_backend
+    return melonds_backend.program_copy(executable, save_dir.resolve())
+
+
 def launch(rom: bytes | Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
     """Start melonDS (or DeSmuME) in a persistent per-game save directory.
 

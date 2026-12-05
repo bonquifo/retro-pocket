@@ -55,7 +55,7 @@ GUIDES = {
                 'there once everyone is in.',
                 'When Dolphin opens: Tools > Start NetPlay, Connect tab (already filled in), Connect.'),
     'melonds': ('When melonDS opens: Multiplayer > Host LAN game, OK. Then use the wireless mode in the game.',
-                'When melonDS opens: Multiplayer > Join LAN game > Direct connect, enter 127.0.0.1.'),
+                "When melonDS opens: Multiplayer > Join LAN game, pick {host}'s game, Connect."),
     'azahar': ('When Azahar opens: Multiplayer > Host Room (filled in) > Host Room.',
                'When Azahar opens: Multiplayer > Direct Connect (filled in) > Connect.'),
     'wfc': ("When the game opens, go online in it (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; "
@@ -83,7 +83,8 @@ class OnlinePanel:
         self.address = ''           # The invite code typed in (never saved: it holds a room's key)
         self.picked = None          # A room on this network clicked, waiting for its code
         self.firewall = netguard.Firewall().refresh()  # Windows: is online play set up here?
-        self.preparing = 0.0        # When hosting started waiting for the setup
+        self.preparing = 0.0        # When hosting or joining started waiting for the setup
+        self.after_setup = None     # Opening the room, or joining one, once Windows is set up
         self.view = 'menu'          # menu, preparing, hosting, joining or joined
         self.focus = None           # The text field being typed in: 'name' or 'address'
         self.message = ''
@@ -129,10 +130,25 @@ class OnlinePanel:
         self._leave_field()
         self.name = lobby.clean_name(self.name)
         self._save()
+        self._when_ready(self._open_room)
+
+    def _when_ready(self, then):
+        """Run ``then`` (hosting or joining) now, or once Windows's one-time setup for online play is done
+        or turned down: update() asks Windows, after the panel says why."""
         if self.firewall.busy or (self.firewall.needed() and not self.firewall.asked):
-            self.view, self.preparing, self.message = 'preparing', time.monotonic(), ''
-            return  # update() opens the room once Windows is set up (or was asked)
-        self._open_room()
+            self.view, self.preparing, self.message, self.after_setup = 'preparing', time.monotonic(), '', then
+            return
+        then()
+
+    def _setup(self):
+        """Windows's one-time setup, naming the emulator copy of each game here that plays online."""
+        library = self.app.library
+        release = getattr(library, 'release', lambda game: None)
+        try:
+            games = [game for game in library.games if lobby.online_modes(game, release(game))]
+        except (AttributeError, TypeError):
+            games = []
+        self.firewall.setup(Path(library.root) / 'saves', games)
 
     def _open_room(self):
         try:
@@ -170,7 +186,10 @@ class OnlinePanel:
             return
         self.name = lobby.clean_name(self.name)
         self._save()
-        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version(), key=key)
+        self._when_ready(lambda: self._connect((host, port), key))
+
+    def _connect(self, address, key):
+        self.guest = lobby.Guest(address, self.name, self.room_game, version=self._version(), key=key)
         self.view = 'joining'
         self.message = ''
 
@@ -194,6 +213,7 @@ class OnlinePanel:
             self.guest.leave()
             self.guest = None
         self.view = 'menu'
+        self.after_setup = None
         self.playing = False
 
     def close(self):
@@ -231,9 +251,11 @@ class OnlinePanel:
             self.message, self.firewall.message = self.firewall.message, ''
         if self.view == 'preparing' and not self.firewall.busy:
             if not (self.firewall.needed() and not self.firewall.asked):
-                self._open_room()
+                then, self.after_setup, self.view = self.after_setup, None, 'menu'
+                if then is not None:
+                    then()  # Hosting or joining, which moves the panel on (or says what went wrong)
             elif time.monotonic() - self.preparing >= SETUP_PAUSE:
-                self.firewall.setup()  # Windows asks now, with the panel's explanation behind it
+                self._setup()  # Windows asks now, with the panel's explanation behind it
         guest = self.guest
         if guest is None:
             return
@@ -425,23 +447,23 @@ class OnlinePanel:
         button = fixable and not firewall.busy
         app.wrapped(text, LEFT_X, y, color='#f2d8a7', width=LEFT_W - (118 if button else 0), max_lines=3)
         if button:  # Windows asks again
-            app.action('Set up', (LEFT_X + LEFT_W - 106, y - 2, 106, 36), firewall.setup, name='online:setup')
+            app.action('Set up', (LEFT_X + LEFT_W - 106, y - 2, 106, 36), self._setup, name='online:setup')
 
     def draw_preparing(self, y):
-        """Hosting waits for Windows's one-time setup, and says what Windows is about to ask."""
+        """Hosting or joining waits for Windows's one-time setup, and says what Windows is about to ask."""
         app = self.app
         if self.firewall.state is None and self.firewall.busy and not self.firewall.asked:
             app.text('Getting ready…', LEFT_X, y, width=LEFT_W, color='#bac9da')
         else:
             app.text('One-time setup for online play', LEFT_X, y, size=23, width=LEFT_W)
             app.wrapped('Windows will ask whether Retro Pocket may make changes to this computer. Choose Yes: '
-                        'it lets friends join the rooms you host, and keeps the games you play together private '
-                        'to the room. Windows asks only this once.', LEFT_X, y + 34, width=LEFT_W, max_lines=6)
+                        'it lets friends join the rooms you host, keeps the games you play together private to '
+                        'the room, and stops Windows asking about them. Windows asks only this once.',
+                        LEFT_X, y + 34, width=LEFT_W, max_lines=6)
         app.action('Cancel', (LEFT_X, BOTTOM_Y, 130, 40), self.leave, name='online:cancel')
 
     def draw_joining(self, y):
-        host, port = self.guest.address
-        self.app.text(f'Connecting to {host}:{port}…', LEFT_X, y, width=LEFT_W)
+        self.app.text('Connecting to the room…', LEFT_X, y, width=LEFT_W)
         self.app.action('Cancel', (LEFT_X, BOTTOM_Y, 130, 40), self.leave, name='online:cancel')
 
     def draw_joined(self, y):
@@ -461,7 +483,8 @@ class OnlinePanel:
             text = f"Waiting for {state.get('host', 'the host')} to start the game…"
         y = app.wrapped(text, LEFT_X, y, color=color, width=LEFT_W, max_lines=3)
         if self.mode in GUIDES:
-            app.wrapped(GUIDES[self.mode][1], LEFT_X, y + 8, width=LEFT_W, max_lines=3)
+            guide = GUIDES[self.mode][1].replace('{host}', state.get('host', 'the host'))
+            app.wrapped(guide, LEFT_X, y + 8, width=LEFT_W, max_lines=3)
         if guest.error:
             app.wrapped(guest.error, LEFT_X, BOTTOM_Y - 46, color='#f2b8b5', width=LEFT_W, max_lines=2)
         app.action('Leave room', (LEFT_X, BOTTOM_Y, 150, 40), self.leave, name='online:leave')

@@ -64,6 +64,8 @@ class MelonDSLaunchTest(unittest.TestCase):
         self.assertEqual(seen['argv'], [str(self.rom)])
         self.assertEqual(Path(seen['cwd']).resolve(), profile.resolve())
         self.assertTrue(os.path.samefile(seen['program'], program))  # A hard link to the installed program
+        # The program Windows's setup names for this game (netguard.game_programs)
+        self.assertEqual(Path(seen['program']), melonds_backend.program_copy(program, self.saves).resolve())
         self.assertTrue(seen['portable'])
         settings = profile / 'portable' / 'melonDS.toml'
         self.assertEqual(settings.read_text(), melonds_backend.settings_text())

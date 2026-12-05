@@ -1125,6 +1125,15 @@ OTHER_VERSION = ("That room is on another version of Retro Pocket. Both of you n
                  "it offers to update when the library opens.")
 WRONG_CODE = "That code doesn't open this room. Check it was copied whole, or ask the host for it again."
 LOST = 'The connection to the room was lost.'
+ANNOUNCE_EVERY = 1.0  # melonDS forgets a listed game it hasn't heard of for 5 seconds
+
+
+def melonds_announcement(host, tick, players=1, most=2):
+    """What a melonDS host sends around its network each second, so Join LAN game lists it: melonDS's
+    DiscoveryData (src/net/LAN.h), 80 bytes. ``tick`` has to grow from one to the next."""
+    name = f"{host}'s game".encode()[:63].decode(errors='ignore').encode()  # Whole characters only
+    most = max(1, min(16, int(most)))
+    return struct.pack('<III64sBBBx', 0x444E414C, 1, tick % 2 ** 32, name, min(players, most), most, 0)
 
 
 class Guest:
@@ -1245,6 +1254,9 @@ class Guest:
                 settings['tunnel_port'] = port  # The host's emulator is right here
             else:
                 settings['tunnel_port'] = self.open_tunnel(port if start['mode'] == 'melonds' else 0)
+                if start['mode'] == 'melonds':
+                    threading.Thread(target=self._announce, args=(self.tunnel,), name='lobby-announce',
+                                     daemon=True).start()
             settings['connect_address'] = '127.0.0.1'
             self._close_guard()  # After the tunnel: opening one closes the last game's guard
             if start.get('mode') in netguard.GUEST_PORTS:
@@ -1271,6 +1283,26 @@ class Guest:
                 return
             self._emulator = source
             self.send(frame(TUNNEL, data))
+
+    def _announce(self, tunnel):
+        """melonDS: list the host's game in Join LAN game on this computer, for as long as the tunnel to it
+        is open. Picking it connects to 127.0.0.1, the tunnel's end, so nobody types an address."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(('127.0.0.1', 0))
+            while not self.closed and self.tunnel is tunnel:
+                state = self.state or {}
+                beacon = melonds_announcement(state.get('host', 'Host'), int(time.monotonic() * 1000),
+                                              most=state.get('players', 2))
+                try:
+                    sock.sendto(beacon, ('127.0.0.1', netguard.MELONDS_DISCOVERY))
+                except OSError:
+                    pass  # Nothing listening yet (Windows says so): melonDS isn't on Join LAN game
+                time.sleep(ANNOUNCE_EVERY)
+        except OSError:
+            pass
+        finally:
+            sock.close()
 
     def _close_guard(self):
         guard, self.guard = self.guard, None

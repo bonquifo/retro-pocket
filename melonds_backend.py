@@ -66,6 +66,12 @@ def profile_folder(directory: Path) -> Path:
     return directory / 'melonds'
 
 
+def program_copy(executable: Path, directory: Path) -> Path:
+    """The game's own copy of melonDS that start() runs on Windows and macOS (Windows Firewall knows
+    each copy as a program of its own)."""
+    return profile_folder(directory) / _program_files(executable)[1]
+
+
 def _toml_string(text):
     return '"' + ''.join(c for c in text if c.isprintable() and c not in '"\\')[:20] + '"'
 
@@ -135,4 +141,4 @@ def start(executable: Path, staged: Path, directory: Path, online=None) -> subpr
     files, program = _program_files(executable)
     compat.private_install(files, profile)
     _write_settings(portable, online, cheats)
-    return compat.popen([profile / program, str(staged)], cwd=profile)
+    return compat.popen([profile / program, str(staged)], cwd=profile)  # program_copy()

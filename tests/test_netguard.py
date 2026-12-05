@@ -303,6 +303,55 @@ class TestEverywhere(unittest.TestCase):
         self.assertIn(f"-Program '{folder / 'dolphin' / 'Dolphin.exe'}'", lines[1])
         self.assertIn('-Direction Inbound', lines[1])
 
+    def test_rules_for_each_games_own_emulator(self):
+        """melonDS and Azahar run from a copy in each game's save folder: each copy gets a rule."""
+        saves = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, saves, True)
+        programs = [saves / 'nds-kart' / 'melonds' / 'melonDS.exe', saves / '3ds-kart' / 'azahar' / '3ds-kart' / 'azahar.exe',
+                    saves.parent / 'elsewhere.exe']
+        script = netguard._game_rules(saves, programs)
+        prefix = f'{netguard.RULE_GAMES}{netguard._digest(saves)}-'
+        self.assertIn(f"$saves = '{saves}'", script)
+        self.assertIn(f"'{Path('nds-kart', 'melonds', 'melonDS.exe')}','{Path('3ds-kart', 'azahar', '3ds-kart', 'azahar.exe')}'",
+                      script)
+        self.assertNotIn('elsewhere', script)  # Only a game's copy, in the save folder
+        self.assertIn(f"$_.Name -like '{prefix}*'", script)  # The last setup's rules for these games go first
+        self.assertIn(f"-Name ('{prefix}' + $number)", script)
+        self.assertIn('-Action Block -Program $path -Profile Any', script)
+        fake = mock.Mock()
+        with mock.patch.dict(sys.modules, {'_win32': fake}):
+            fake.run_elevated.return_value = 0
+            self.assertIsNone(netguard.setup_windows(r'C:\RP\pythonw.exe', saves=saves, programs=programs))
+        _, parameters, timeout = fake.run_elevated.call_args.args
+        script = __import__('base64').b64decode(parameters.split()[-1]).decode('utf-16-le')
+        self.assertIn(prefix, script)
+        self.assertEqual(timeout, 123)  # More rules, more time
+
+    def test_a_big_library_fits_on_the_command_line(self):
+        saves = Path(tempfile.gettempdir()).resolve() / 'saves'
+        programs = [saves / f'nds-game-number-{n}' / 'melonds' / 'melonDS.exe' for n in range(3000)]
+        parameters, count = netguard.setup_parameters(r'C:\RP\pythonw.exe', saves, programs)
+        self.assertLess(len(parameters) + len(str(netguard._powershell())), netguard.COMMAND_LIMIT)
+        self.assertGreater(count, 50)
+        self.assertLess(count, 3000)
+        self.assertEqual(netguard.setup_parameters(r'C:\RP\pythonw.exe', saves, programs[:3])[1], 3)
+
+    def test_which_program_each_game_runs_as(self):
+        import azahar_backend
+        import ds
+        saves = Path(tempfile.gettempdir()).resolve() / 'saves'
+        games = [{'id': 'nds-kart', 'platform': 'NDS'}, {'id': '3ds-kart', 'platform': '3DS'},
+                 {'id': 'snes-kart', 'platform': 'SNES'}, {'platform': 'NDS'}]
+        with mock.patch.object(ds, '_find_executable', return_value=Path('RP', 'emulators', 'melonds', 'melonDS.exe')), \
+                mock.patch.object(azahar_backend, '_find_executable',
+                                  return_value=Path('RP', 'emulators', 'azahar', 'azahar.exe')):
+            self.assertEqual(netguard.game_programs(saves, games),
+                             [saves / 'nds-kart' / 'melonds' / 'melonDS.exe',
+                              saves / '3ds-kart' / 'azahar' / '3ds-kart' / 'azahar.exe'])
+        with mock.patch.object(ds, '_find_executable', return_value=Path('RP', 'desmume.exe')), \
+                mock.patch.object(azahar_backend, '_find_executable', side_effect=FileNotFoundError):
+            self.assertEqual(netguard.game_programs(saves, games), [])  # DeSmuME plays alone; no Azahar
+
     @unittest.skipUnless(compat.WINDOWS, 'Windows')
     def test_this_program(self):
         self.assertTrue(Path(netguard.program()).is_file())
