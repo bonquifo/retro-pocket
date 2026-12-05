@@ -16,3 +16,5 @@ Thumbs.db
 desktop.ini
 # Written into builds by tools/build_*.py, never part of a checkout
 build-info.json
+# Built by tools/build_linux.py (and netguard.py on Linux) from net_shim.c
+net_shim.so

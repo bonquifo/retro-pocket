@@ -9,10 +9,11 @@ Others join with the invite code: the host's address and port (ten letters
 and digits), then the room's key (fifteen more).
 
 Every connection to the room is encrypted and authenticated with that key
-(room_crypto.py): someone without the invite code can't join, read or change
-what the players send. A room is visible on its own network unless the host
-hides it; then computers there learn the key by asking (and only they: the
-answer goes to private addresses alone).
+(room_crypto.py, a CPace handshake): someone without the invite code can't
+join, read or change what the players send, nor test guesses at the key with
+what they see. Only the code carries the key. A room is listed on its own
+network (to private addresses only) unless the host hides it, and joining a
+listed room still takes its code.
 
 Each player picks a game in their library first, then hosts or joins with
 it. What a room can play depends on the console (MODES), and for Mario Kart
@@ -28,7 +29,9 @@ modes, which the host's Retro Pocket serves (wfc.py; mode 'wfc'). Otherwise:
   players) and 3DS (Azahar multiplayer rooms): the emulators play together
   themselves. Their traffic (UDP) travels through the room's connection, so
   guests reach the host's emulator at a port on their own computer, already
-  filled in.
+  filled in. Those emulators listen on every network address, so Retro
+  Pocket keeps other devices away from their ports while they play
+  (netguard.py).
 
 Wii U and Switch games have no online play here.
 
@@ -53,18 +56,20 @@ from xml.etree import ElementTree
 
 from netplay import (BROADCAST, DEFAULT_PORT, ERROR, G_DATA, G_JOINED, G_LEFT, HELLO, PROTOCOL, WELCOME, Frames,
                      frame, json_frame)
+import netguard
 import room_crypto
 import wfc
 
 STATE, START, END, PING, PONG, BYE, GAME_STATUS, TUNNEL, WFC = 3, 6, 7, 8, 9, 11, 12, 31, 32
-DISCOVER = b'RETRO-POCKET?2'
+DISCOVER = b'RETRO-POCKET?3'
 MODES = {'NES': 'lockstep', 'SNES': 'lockstep', 'N64': 'lockstep', 'GB': 'link', 'GBC': 'link',
          'GBA': 'netpacket', 'GCN': 'dolphin', 'Wii': 'dolphin', 'NDS': 'melonds', '3DS': 'azahar'}
 FAMILIES = {'GB': 'Game Boy', 'GBC': 'Game Boy', 'GBA': 'Game Boy Advance', 'NDS': 'Nintendo DS',
             '3DS': 'Nintendo 3DS'}
 SAME_DUMP = {'lockstep', 'dolphin'}    # Every player needs the very same dump
 TWO_PLAYERS = {'link', 'netpacket'}    # A link cable joins two
-TUNNEL_PORTS = {'dolphin': 2626, 'melonds': 7064, 'azahar': 24872}  # The host's emulator listens here (UDP)
+# The host's emulator listens here (UDP)
+TUNNEL_PORTS = {mode: ports[0] for mode, ports in netguard.HOST_PORTS.items()}
 MAX_MEMBERS = 8
 GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room learns of a member's game
 LOBBY_LIMIT = 64 * 1024
@@ -324,31 +329,9 @@ def _nearby(ip):
     return address.is_private or address.is_loopback or address.is_link_local
 
 
-def find_key(address, timeout=1.5):
-    """A room's key, asked of the room itself: a room visible on its network tells computers there."""
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.settimeout(0.3)
-    deadline = time.monotonic() + timeout
-    try:
-        while time.monotonic() < deadline:
-            probe.sendto(DISCOVER, address)
-            try:
-                data, source = probe.recvfrom(4096)
-                room = json.loads(data)
-            except (socket.timeout, ValueError):
-                continue
-            if isinstance(room, dict) and room.get('app') == 'retro-pocket' and room.get('key'):
-                return parse_key(room['key'])
-    except (OSError, ValueError):
-        pass
-    finally:
-        probe.close()
-    return None
-
-
 def discover(timeout=1.2, port=DEFAULT_PORT):
-    """Rooms on this network: [{'name', 'game', 'mode', 'address', 'port', 'players', 'members', 'key'}]
-    (key: None for a room hidden from its network)."""
+    """Rooms visible on this network: [{'name', 'game', 'mode', 'address', 'port', 'players', 'members'}].
+    Joining one still takes its invite code, which holds its key: a room never tells its key."""
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     probe.settimeout(0.2)
@@ -371,18 +354,16 @@ def discover(timeout=1.2, port=DEFAULT_PORT):
                 room = json.loads(data)
             except (socket.timeout, ValueError, OSError):
                 continue
-            if isinstance(room, dict) and room.get('app') == 'retro-pocket':
+            if isinstance(room, dict) and room.get('app') == 'retro-pocket' and _nearby(address):
                 try:
-                    secret = parse_key(room['key']) if room.get('key') else None
                     entry = {'name': clean_name(room.get('name', '')),
                              'game': clean_name(room.get('game', ''), ''),
                              'mode': room.get('mode') if room.get('mode') in (*MODES.values(), 'wfc') else None,
                              'address': address, 'port': int(room.get('port', 0)),
-                             'players': int(room.get('players', 2)), 'members': int(room.get('members', 1)),
-                             'key': secret}
+                             'players': int(room.get('players', 2)), 'members': int(room.get('members', 1))}
                 except (ValueError, TypeError):
                     continue
-                if entry['key'] is not None:  # Rooms hidden from their network aren't listed
+                if 0 < entry['port'] < 65536:
                     found[(address, entry['port'])] = entry
     finally:
         probe.close()
@@ -426,7 +407,7 @@ class Hub:
         if self.mode == 'wfc' and wfc.room_game(self.game) is None:
             raise ValueError(wfc.release_problem(self.game) or 'This game has no Nintendo WFC play here')
         self.key = room_crypto.new_room_key()
-        self.visible = visible     # Computers on this network may learn the key (and see the room)
+        self.visible = visible     # Listed on this network (joining still takes the code)
         self.local_front = local_front
         self.version = version
         self.wanted_port = port
@@ -509,7 +490,7 @@ class Hub:
             for peer in list(self.peers.values()):
                 self._queue(peer, json_frame(BYE, {'message': 'The host closed the room'}))
             if self.session is not None:
-                self._stop_wfc(self.session)
+                self._stop_services(self.session)
         self._wake()
         if self.upnp is not None:
             threading.Thread(target=self.upnp.unmap, daemon=True).start()
@@ -531,6 +512,11 @@ class Hub:
             return {'host': self.name, 'game': self.game.get('title', ''), 'game_id': self.game.get('id'),
                     'mode': self.mode, 'players': self.capacity(), 'members': members,
                     'playing': self.session is not None}
+
+    def guard(self):
+        """The running game's netguard.Guard, if its emulator plays over the network."""
+        with self.lock:
+            return self.session.get('guard') if self.session else None
 
     def capacity(self):
         # melonDS's guests also connect to each other directly, which the room's relay can't carry: two players.
@@ -559,9 +545,11 @@ class Hub:
             one_way = worst if len(players) > 2 else worst / 2
             delay = max(2, min(10, 2 + int(one_way * 60 + 0.999)))
             session = {'token': token, 'slots': slots, 'games': {}, 'queues': {s: [] for s in slots.values()},
-                       'left': set(), 'tunnels': {}, 'wfc': None, 'front': None}
+                       'left': set(), 'tunnels': {}, 'wfc': None, 'front': None, 'guard': None}
             if self.mode == 'wfc':
                 self._start_wfc(session, [m['id'] for m in players])  # ValueError if it can't
+            if self.mode in netguard.HOST_PORTS:  # Before the emulator starts: only the room reaches it
+                session['guard'] = netguard.Guard(netguard.HOST_PORTS[self.mode]).start()
             self.session = session
             common = {'mode': self.mode, 'token': token, 'players': len(players), 'delay': delay, 'names': names,
                       'host_game': self.game.get('title', '')}
@@ -584,7 +572,7 @@ class Hub:
         with self.lock:
             if self.session is None:
                 return
-            self._stop_wfc(self.session)
+            self._stop_services(self.session)
             for sock in self.session['tunnels'].values():
                 self._unregister(sock)
                 sock.close()
@@ -612,8 +600,8 @@ class Hub:
         for member in members:
             server.join(member)
 
-    def _stop_wfc(self, session):
-        for part in ('wfc', 'front'):
+    def _stop_services(self, session):
+        for part in ('wfc', 'front', 'guard'):
             if session.get(part) is not None:
                 session[part].close()
                 session[part] = None
@@ -700,7 +688,7 @@ class Hub:
                             self._drop(peer)
         with self.lock:
             if self.session is not None:
-                self._stop_wfc(self.session)
+                self._stop_services(self.session)
             for peer in list(self.peers.values()):
                 self._drop(peer)
             for sock in (self.listener, self.discovery, self._wake_r, self._wake_w):
@@ -730,16 +718,14 @@ class Hub:
             data, address = self.discovery.recvfrom(512)
         except OSError:
             return
-        if data != DISCOVER or self.closed:
-            return
+        if data != DISCOVER or self.closed or not _nearby(address[0]):
+            return  # Only computers on this network see a room, and none learns its key here
         with self.lock:
             if not self.visible:
                 return  # Hidden: only the invite code leads here
             answer = {'app': 'retro-pocket', 'protocol': PROTOCOL, 'name': self.name,
                       'game': self.game.get('title', ''), 'mode': self.mode, 'port': self.port,
                       'players': self.capacity(), 'members': len(self.members)}
-            if _nearby(address[0]):
-                answer['key'] = key_text(self.key)
         try:
             self.discovery.sendto(json.dumps(answer).encode(), address)
         except OSError:
@@ -759,12 +745,12 @@ class Hub:
         try:
             if peer.channel is None:  # The handshake: its half, then ours
                 peer.hello += data
-                if len(peer.hello) < room_crypto.HELLO_SIZE:
+                if len(peer.hello) < room_crypto.CLIENT_HELLO_SIZE:
                     return
-                peer.channel = peer.handshake.finish(bytes(peer.hello[:room_crypto.HELLO_SIZE]))
+                peer.channel = peer.handshake.finish(bytes(peer.hello[:room_crypto.CLIENT_HELLO_SIZE]))
                 peer.channel.limit = LOBBY_LIMIT  # Until a record checks out
                 peer.out += peer.handshake.hello
-                data, peer.hello = bytes(peer.hello[room_crypto.HELLO_SIZE:]), None
+                data, peer.hello = bytes(peer.hello[room_crypto.CLIENT_HELLO_SIZE:]), None
             plain = peer.channel.open(data)
             if peer.channel.authenticated:
                 peer.channel.limit = room_crypto.RECORD_MAX
@@ -953,8 +939,7 @@ class Hub:
 class Guest:
     """A guest's link to a room: its state, and the game start when the host starts.
 
-    ``key`` is the room's key (from its invite code); without one, the room is
-    asked for it, which only a room visible on this network answers.
+    ``key`` is the room's key, from its invite code: without it there's no joining.
     """
 
     def __init__(self, address, name, game, version='', key=None):
@@ -972,6 +957,7 @@ class Guest:
         self.closed = False
         self.connected = False
         self.tunnel = None
+        self.guard = None           # Keeps other devices from this computer's emulator (netguard)
         self.front = None           # Nintendo WFC: this computer's side (wfc.Front)
         self._emulator = None
         self._lock = threading.Lock()
@@ -980,12 +966,9 @@ class Guest:
 
     def _run(self):
         if self.key is None:
-            self.key = find_key(self.address)
-            if self.key is None:
-                self.error = ("Join with the room's invite code: it holds the room's key "
-                              '(the room may not be on this network, or hidden)')
-                self.closed = True
-                return
+            self.error = "Join with the room's invite code: it holds the room's key"
+            self.closed = True
+            return
         try:
             sock = room_crypto.connect(self.address, self.key, timeout=8)
         except OSError as exc:
@@ -1072,10 +1055,12 @@ class Guest:
         if port is not None:
             if _is_this_computer(host):
                 settings['tunnel_port'] = port  # The host's emulator is right here
-                settings['connect_address'] = '127.0.0.1'
             else:
                 settings['tunnel_port'] = self.open_tunnel(port if start['mode'] == 'melonds' else 0)
-                settings['connect_address'] = '127.0.0.1'
+            settings['connect_address'] = '127.0.0.1'
+            self._close_guard()  # After the tunnel: opening one closes the last game's guard
+            if start.get('mode') in netguard.GUEST_PORTS:
+                self.guard = netguard.Guard(netguard.GUEST_PORTS[start['mode']]).start()
         return settings
 
     def open_tunnel(self, port=0):
@@ -1099,7 +1084,13 @@ class Guest:
             self._emulator = source
             self.send(frame(TUNNEL, data))
 
+    def _close_guard(self):
+        guard, self.guard = self.guard, None
+        if guard is not None:
+            guard.close()
+
     def _close_tunnel(self):
+        self._close_guard()
         tunnel, self.tunnel = self.tunnel, None
         if tunnel is not None:
             try:

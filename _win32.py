@@ -176,3 +176,46 @@ def system_scale():
         return max(1, user32.GetDpiForSystem()) / 96
     except (AttributeError, OSError):
         return 1.0
+
+
+class _ShellExecuteInfo(ctypes.Structure):
+    _fields_ = [('cbSize', W.DWORD), ('fMask', ctypes.c_ulong), ('hwnd', W.HWND), ('lpVerb', W.LPCWSTR),
+                ('lpFile', W.LPCWSTR), ('lpParameters', W.LPCWSTR), ('lpDirectory', W.LPCWSTR), ('nShow', ctypes.c_int),
+                ('hInstApp', W.HINSTANCE), ('lpIDList', ctypes.c_void_p), ('lpClass', W.LPCWSTR),
+                ('hkeyClass', W.HKEY), ('dwHotKey', W.DWORD), ('hIconOrMonitor', W.HANDLE), ('hProcess', W.HANDLE)]
+
+
+_SEE_MASK_NOCLOSEPROCESS = 0x40
+_SEE_MASK_NOASYNC = 0x100
+_ERROR_CANCELLED = 1223
+_WAIT_TIMEOUT = 0x102
+
+
+def run_elevated(program, parameters, timeout):
+    """Run ``program`` as administrator (Windows asks the user first) and wait for it.
+
+    Returns its exit code, None if the user said no, or raises OSError (TimeoutError if it ran too long).
+    """
+    shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_ShellExecuteInfo)]
+    shell32.ShellExecuteExW.restype = W.BOOL
+    kernel32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    kernel32.WaitForSingleObject.restype = W.DWORD
+    info = _ShellExecuteInfo(cbSize=ctypes.sizeof(_ShellExecuteInfo),
+                             fMask=_SEE_MASK_NOCLOSEPROCESS | _SEE_MASK_NOASYNC,
+                             lpVerb='runas', lpFile=str(program), lpParameters=parameters, nShow=0)
+    if not shell32.ShellExecuteExW(ctypes.byref(info)):
+        error = ctypes.get_last_error()
+        if error == _ERROR_CANCELLED:
+            return None
+        raise ctypes.WinError(error)
+    if not info.hProcess:
+        raise OSError('Windows started nothing')
+    try:
+        if kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000)) == _WAIT_TIMEOUT:
+            raise TimeoutError('it took too long')
+        code = W.DWORD()
+        _check(kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)))
+        return code.value
+    finally:
+        kernel32.CloseHandle(info.hProcess)

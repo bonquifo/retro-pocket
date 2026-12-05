@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import lobby  # noqa: E402
+import netguard  # noqa: E402
 import netplay  # noqa: E402
 import room_crypto  # noqa: E402
 import wfc  # noqa: E402
@@ -248,16 +249,27 @@ class TestRoom(unittest.TestCase):
     def test_lan_discovery(self):
         room = Room(self, SNES, guests=0)
         rooms = lobby.discover(timeout=1.0, port=room.hub.port)
-        self.assertIn(('Host', 'Test Kart', room.hub.port, room.hub.key),
-                      [(r['name'], r['game'], r['port'], r['key']) for r in rooms])
-        # Joining by address on this network: the room tells its key.
-        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES)
+        self.assertIn(('Host', 'Test Kart', room.hub.port),
+                      [(r['name'], r['game'], r['port']) for r in rooms])
+        self.assertFalse(any('key' in r for r in rooms))  # The key is only ever in the invite code
+        # Joining a room found on this network takes its code's key, all the same.
+        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES, key=room.hub.key)
         self.addCleanup(guest.leave)
         self.assertTrue(wait_for(lambda: guest.connected))
 
+    def test_discovery_answers_never_hold_the_key(self):
+        room = Room(self, SNES, guests=0)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.settimeout(2)
+            probe.sendto(lobby.DISCOVER, ('127.0.0.1', room.hub.port))
+            answer, _ = probe.recvfrom(4096)
+        self.assertIn(b'Test Kart', answer)
+        for secret in (room.hub.key, room.hub.key.hex().encode(), room.hub.invite()[0].encode()):
+            self.assertNotIn(secret, answer)
+
     def test_a_full_room_refuses(self):
         room = Room(self, SNES, guests=lobby.MAX_MEMBERS - 1)
-        late = lobby.Guest(('127.0.0.1', room.hub.port), 'Late', SNES)
+        late = lobby.Guest(('127.0.0.1', room.hub.port), 'Late', SNES, key=room.hub.key)
         self.addCleanup(late.leave)
         self.assertTrue(wait_for(lambda: late.closed or late.error))
         self.assertIn('full', late.error)
@@ -327,11 +339,11 @@ class TestSecurity(unittest.TestCase):
         self.assertTrue(wait_for(lambda: guest.closed))
         self.assertIn('check the invite code', guest.error)
         self.assertEqual(len(room.hub.state()['members']), 1)
-        self.assertEqual(len(tap.from_hub), room_crypto.HELLO_SIZE)  # Its half of the handshake, nothing more
+        self.assertEqual(len(tap.from_hub), room_crypto.HUB_HELLO_SIZE)  # Its half of the handshake, nothing more
 
     def test_a_changed_byte_ends_the_connection(self):
         room = Room(self, SNES, guests=0)
-        tap = Tap(self, room.hub.port, flip_at=room_crypto.HELLO_SIZE + 10)  # In the first record
+        tap = Tap(self, room.hub.port, flip_at=room_crypto.CLIENT_HELLO_SIZE + 10)  # In the first record
         guest = lobby.Guest(('127.0.0.1', tap.port), 'Guest', SNES, key=room.hub.key)
         self.addCleanup(guest.leave)
         self.assertTrue(wait_for(lambda: guest.closed))
@@ -353,17 +365,29 @@ class TestSecurity(unittest.TestCase):
     def test_a_hidden_room(self):
         room = Room(self, SNES, guests=0, visible=False)
         self.assertNotIn(room.hub.port, [r['port'] for r in lobby.discover(timeout=0.8, port=room.hub.port)])
-        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES)  # No key: asks the room
+        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES)  # No key: can't even try
         self.addCleanup(guest.leave)
         self.assertTrue(wait_for(lambda: guest.closed))
         self.assertIn('invite code', guest.error)
+        self.assertEqual(len(room.hub.state()['members']), 1)
         code, _ = room.hub.invite()
         host, port, key = lobby.parse_address(code)
         self.assertEqual(key, room.hub.key)
 
-    def test_only_nearby_computers_learn_the_key(self):
+    def test_only_nearby_computers_see_the_room(self):
         self.assertTrue(all(lobby._nearby(ip) for ip in ('127.0.0.1', '192.168.1.5', '10.1.2.3', '169.254.0.9')))
         self.assertFalse(any(lobby._nearby(ip) for ip in ('1.1.1.1', '8.8.8.8', 'nonsense')))
+
+    def test_a_recorded_handshake_tells_nothing_about_the_code(self):
+        """What crosses the network before the first record: the client's session id and two shares."""
+        room = Room(self, SNES, guests=0)
+        tap = Tap(self, room.hub.port)
+        guest = lobby.Guest(('127.0.0.1', tap.port), 'Guest', SNES, key=room.hub.key)
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.connected))
+        self.assertEqual(bytes(tap.from_hub[:room_crypto.HUB_HELLO_SIZE])[:4], room_crypto.MAGIC)
+        for secret in (room.hub.key, room.hub.key.hex().encode()):
+            self.assertNotIn(secret, tap.seen)
 
     def test_game_connections_need_the_key(self):
         room = Room(self, SNES)
@@ -516,9 +540,11 @@ class TestTunnel(unittest.TestCase):
         emulator.bind(('127.0.0.1', 0))
         emulator.settimeout(5)
         self.addCleanup(emulator.close)
-        with mock.patch.dict(lobby.TUNNEL_PORTS, {'dolphin': emulator.getsockname()[1]}):
+        with mock.patch.dict(lobby.TUNNEL_PORTS, {'dolphin': emulator.getsockname()[1]}), \
+                mock.patch.dict(netguard.HOST_PORTS, {'dolphin': (emulator.getsockname()[1],)}):
             room = Room(self, {'id': 'gcn-x', 'title': 'X', 'platform': 'GCN', 'players': 4})
             room.start()
+            self.assertIsNotNone(room.hub.guard())  # Keeps other devices from the host's emulator
             guest = room.guests[0]
             port = guest.open_tunnel()
             client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # The guest's emulator
@@ -529,11 +555,29 @@ class TestTunnel(unittest.TestCase):
             self.assertEqual(data, b'hello')
             emulator.sendto(b'welcome', source)
             self.assertEqual(client.recvfrom(100)[0], b'welcome')
+            guard = room.hub.guard()
+            room.hub.end_game()
+            self.assertIsNone(room.hub.guard())
+            self.assertEqual(guard.guarded(), set())
 
     def test_no_tunnel_on_the_same_computer(self):
-        settings = lobby.Guest.online_settings.__get__(mock.Mock(address=('127.0.0.1', 47630), port=47630))(
-            {'mode': 'melonds', 'slot': 1})
+        guest = mock.Mock(address=('127.0.0.1', 47630), port=47630, key=None)
+        with mock.patch.object(netguard, 'Guard') as guard:
+            settings = lobby.Guest.online_settings.__get__(guest)({'mode': 'melonds', 'slot': 1})
         self.assertEqual((settings['tunnel_port'], settings['connect_address']), (7064, '127.0.0.1'))
+        guard.assert_called_once_with((netguard.MELONDS_DISCOVERY,))  # Its melonDS hears announcements there
+        self.assertIs(guest.guard, guard.return_value.start.return_value)
+
+    def test_a_guests_guard_outlives_its_tunnel(self):
+        guest = lobby.Guest(('192.0.2.7', 47630), 'Guest', SNES, key=room_crypto.new_room_key())
+        self.addCleanup(guest.leave)
+        with mock.patch.object(netguard, 'Guard') as guard:
+            guest.online_settings({'mode': 'melonds', 'slot': 1})
+        self.addCleanup(guest._close_tunnel)
+        self.assertIs(guest.guard, guard.return_value.start.return_value)
+        guard.return_value.start.return_value.close.assert_not_called()
+        guest._close_tunnel()
+        guard.return_value.start.return_value.close.assert_called_once()
 
 
 if __name__ == '__main__':

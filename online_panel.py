@@ -7,6 +7,12 @@ when the host starts. The panel never shows where games are kept.
 
 Mario Kart DS and Super Smash Bros. Brawl can also play their own Nintendo
 WFC modes in a room (wfc.py): the host picks the room's type before hosting.
+
+Joining always takes the room's invite code, which holds its key: a room
+listed on this network is joined at its address there, with the key from the
+code typed in. Codes aren't saved. When the room's emulator plays over the
+network, the host sees how other devices are kept from it (netguard.py), and
+on Windows can add the firewall rule that makes that airtight.
 """
 import json
 import os
@@ -18,6 +24,7 @@ import time
 import pygame as pg
 
 import lobby
+import netguard
 import wfc
 
 AREA = pg.Rect(28, 112, 784, 460)
@@ -69,7 +76,9 @@ class OnlinePanel:
         self.settings_path = Path(app.library.root) / 'online.json'
         saved = self._load()
         self.name = lobby.clean_name(saved.get('name') or 'Player')
-        self.address = str(saved.get('address') or '')[:64]
+        self.address = ''           # The invite code typed in (never saved: it holds a room's key)
+        self.picked = None          # A room on this network clicked, waiting for its code
+        self.firewall = netguard.Firewall().refresh() if set(self.modes) & set(netguard.EMULATORS) else None
         self.view = 'menu'          # menu, hosting, joining or joined
         self.focus = None           # The text field being typed in: 'name' or 'address'
         self.message = ''
@@ -94,7 +103,7 @@ class OnlinePanel:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=self.settings_path.parent,
                                              delete=False) as output:
-                json.dump({'name': self.name, 'address': self.address}, output)
+                json.dump({'name': self.name}, output)
             os.replace(output.name, self.settings_path)
         except OSError:
             pass  # Only a convenience
@@ -123,25 +132,39 @@ class OnlinePanel:
         self.view = 'hosting'
         self.message = ''
 
-    def join(self, address=None, key=None):
+    def join(self, room=None):
+        """Join with the invite code typed in; ``room`` (found on this network), at its address there."""
         self._leave_field()
-        text = address or self.address
+        text = self.address.strip()
+        room, self.picked = room or self.picked, None
         try:
-            host, port, code_key = lobby.parse_address(text)
+            host, port, key = lobby.parse_address(text)
         except ValueError as exc:
-            self.message = str(exc)
+            host = port = key = None
+            if room is None:
+                self.message = str(exc)
+                return
+            try:
+                key = lobby.parse_key(text)  # The code's key part alone will do
+            except ValueError:
+                pass
+        if room is not None:
+            host, port = room['address'], room['port']
+        if key is None:
+            if room is not None:
+                self.picked = room
+                self._focus('address')
+            self.message = (f"Type {room['name']}'s invite code to join: it holds the room's key." if room
+                            else "Type the room's invite code: it holds the room's key.")
             return
-        if address is None:
-            self.address = text.strip()
         self.name = lobby.clean_name(self.name)
         self._save()
-        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version(),
-                                 key=key or code_key)
+        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version(), key=key)
         self.view = 'joining'
         self.message = ''
 
     def join_room(self, room):
-        self.join(f"{room['address']}:{room['port']}", key=room.get('key'))
+        self.join(room)
 
     def next_mode(self):
         """The menu's room type button: the next way this game plays online."""
@@ -193,6 +216,8 @@ class OnlinePanel:
             self.guest.game_status(False, message or '')
 
     def update(self):
+        if self.firewall is not None and self.firewall.message:
+            self.message, self.firewall.message = self.firewall.message, ''
         guest = self.guest
         if guest is None:
             return
@@ -324,7 +349,8 @@ class OnlinePanel:
                     max_lines=2)
         y += 64
         app.text("Join a friend's room", LEFT_X, y, size=20, color='#bac9da')
-        self.field('address', (LEFT_X, y + 22, 300, 40), self.address, 'Invite code or address')
+        self.field('address', (LEFT_X, y + 22, 300, 40), self.address,
+                   f"{self.picked['name']}'s invite code" if self.picked else 'Invite code')
         app.action('Join', (LEFT_X + 312, y + 22, 118, 40), self.join, name='online:join')
         app.action('Back', (RIGHT_X + RIGHT_W - 110, BOTTOM_Y, 110, 40), app.close_online, name='online:back')
         app.text('Rooms on your network', RIGHT_X, AREA.y + 20, size=20, color='#a9ebad')
@@ -354,6 +380,8 @@ class OnlinePanel:
                         'Retro Pocket to accept connections.', LEFT_X, y + 4, width=LEFT_W, max_lines=2)
         if self.mode in GUIDES:
             y = app.wrapped(GUIDES[self.mode][0], LEFT_X, y + 8, color='#a9ebad', width=LEFT_W, max_lines=3)
+        if self.mode in netguard.EMULATORS:
+            self.draw_protection(y + 8)
         state = hub.state()
         notes = list(hub.notes)[-2:]
         for i, note in enumerate(notes):
@@ -367,10 +395,22 @@ class OnlinePanel:
             app.text('Waiting for players…', LEFT_X, BOTTOM_Y + 10, color='#bac9da')
         app.action('Close room', (LEFT_X + 192, BOTTOM_Y, 150, 40), self.leave, name='online:close')
         self.draw_members(state)
-        # On: computers on this network see the room, and may join without the code.
+        # On: computers on this network see the room in their list (joining still takes the code).
         label = 'Visible on my network'
         app.pill('online:visible', label, RIGHT_X + RIGHT_W - app.fonts[20].size(label)[0] - 26, AREA.y + 14,
                  hub.visible, self.toggle_visible)
+
+    def draw_protection(self, y):
+        """How other devices are kept from the host's emulator, and Windows's firewall rule to add."""
+        app, firewall = self.app, self.firewall
+        sealed, text = netguard.describe(self.mode, self.hub.guard(), firewall)
+        offer = not sealed and firewall is not None and firewall.state == 'missing'
+        app.wrapped(text, LEFT_X, y, color='#a9ebad' if sealed else '#f2d8a7',
+                    width=LEFT_W - (118 if offer or (firewall and firewall.busy) else 0), max_lines=3)
+        if firewall is not None and firewall.busy:
+            app.text('Checking…', LEFT_X + LEFT_W - 100, y + 4, size=20, color='#bac9da')
+        elif offer:  # Windows asks the player first
+            app.action('Block it', (LEFT_X + LEFT_W - 106, y - 2, 106, 36), firewall.add, name='online:firewall')
 
     def draw_joining(self, y):
         host, port = self.guest.address

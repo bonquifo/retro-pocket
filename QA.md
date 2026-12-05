@@ -155,3 +155,14 @@ Each "computer" was a separate Retro Pocket data folder and process; the room ra
 | Speed | A room handshake takes about 1.4 ms for both sides; records encrypt and check at about 115 MB/s on one core. |
 | Found and fixed | Brawl stopped with error 31020 after login: it asks a download service, which now answers. Windows reserves UDP port ranges for Hyper-V and WSL, so a room port free for TCP sometimes couldn't take UDP, and LAN discovery failed now and then: rooms now pick a port free for both. |
 | Not tested | Nintendo WFC between separate computers or over the internet, Brawl through a room, more than two players, matches with friends from a game's friend roster, and WFC hosts on Linux or macOS. |
+
+## Rooms only between Retro Pocket players (2026-12-05, Windows 11; Linux and macOS in CI)
+
+| Check | Result |
+| --- | --- |
+| Handshake (`tests/test_room_crypto.py`) | CPace with X25519 and SHA-512 matches draft-irtf-cfrg-cpace-21's test vectors (generator, both shares, the shared point and the session key), and X25519 its low-order and non-canonical points and RFC 7748's vector. The same key makes one channel, a different key fails at the first record, every session differs, and low-order shares and other protocols are refused. About 3.3 ms for both sides of a handshake. |
+| Joining (`tests/test_netplay.py`, `tests/test_online_panel.py`) | Network discovery answers carry no key and no code; a guest without the key can't start a handshake; a room in the list asks for its code and is joined at its own address with the code's key; an address alone isn't enough; codes aren't saved. Nothing of the key crosses the wire. |
+| Guards (`tests/test_netguard.py`) | Windows: with a stand-in emulator socket bound like ENet's (every address), datagrams to the computer's network address stopped at the guard and ones to 127.0.0.1 reached the emulator, with the guard started before or after it; closing the guard let network traffic through again. A room's game starts the host's guard and ending it closes it; a guest's melonDS guard outlives its tunnel being opened. |
+| Firewall rule | The rule and status scripts parse, and every parameter they use exists in this Windows' NetSecurity module. The status check takes about 1.4 s, unelevated, and reads "missing" here. |
+| Layout | The hosting view with the protection line and **Block it**, and the menu asking for a listed room's code, rendered offscreen: everything fits. |
+| Not tested | Adding the firewall rule (it needs the owner's permission at a UAC prompt), and with it that Windows Firewall leaves 127.0.0.1 alone. The Linux library and the macOS guards run in CI only. Real emulators and other computers against the guards. |

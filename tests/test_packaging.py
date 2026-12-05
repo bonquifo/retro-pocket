@@ -123,7 +123,7 @@ class ArchiveTest(unittest.TestCase):
     def test_single_program_and_seven_zip_packages_unpack(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         program = tmp / 'download.file'
-        program.write_bytes(b'ELF' + bytes(60))
+        program.write_bytes(b'\x7fELF' + bytes(60))
         package = install_emulators.Package('x', 'https://example.invalid/x', None, None, 'x.AppImage', kind='file')
         install_emulators.unpack(program, package, tmp / 'file')
         self.assertTrue((tmp / 'file' / 'x.AppImage').is_file())
@@ -196,6 +196,14 @@ class MacBuildCheckTest(unittest.TestCase):
         self.assertIn('ds_input_shim.c', members)  # The Linux DeSmuME keyboard fix is built at launch
         self.assertIn('roms/README.txt', members)
         self.assertNotIn('_win32.py', members)
+        self.assertIn('net_shim.c', members)
+        self.assertNotIn('net_shim.so', members)  # Built only when the build runs on Linux
+
+    def test_linux_tarball_carries_the_network_helper_built_for_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = build_linux.build(Path(tmp), helper=b'\x7fELF stand-in')
+            with tarfile.open(path) as tar:
+                self.assertEqual(tar.extractfile('retro-pocket/net_shim.so').read(), b'\x7fELF stand-in')
 
     def test_windows_check_finds_missing_files_and_foreign_binaries(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

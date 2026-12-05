@@ -184,6 +184,9 @@ def main():
     _room_key = os.environ.pop(ROOM_KEY_VARIABLE, None)
     try:
         online = json.loads(args.online) if args.online else None
+        if online:  # Linux: the emulator listens on 127.0.0.1 only (the room carries its traffic)
+            import netguard
+            netguard.preload(online, args.data_dir.resolve() / '.net-shim')
         return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core, online)
     except Exception as exc:
         traceback.print_exc()
