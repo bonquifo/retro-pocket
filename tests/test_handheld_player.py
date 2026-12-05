@@ -106,6 +106,22 @@ class HandheldSessionTest(unittest.TestCase):
         self.assertEqual(calls, ['frame', 'save', 'close'])
         self.assertFalse(pg.display.get_init())
 
+    def test_the_rooms_core_options_win(self):
+        """A room mixing processors sends ParaLLEl N64's cached interpreter, and every seat runs it."""
+        import handheld_player
+        with TemporaryDirectory() as tmp, patch('core.Core') as open_core:
+            rom = Path(tmp, 'game.z64')
+            rom.write_bytes(b'n64')
+            core = Path(tmp, 'parallel_n64_libretro.so')
+            online = {'mode': 'lockstep', 'slot': 1, 'name': 'Ana',
+                      'options': {'parallel-n64-cpucore': 'cached_interpreter'}}
+            handheld_player.open_core(rom, core, Path(tmp), 'N64', online)
+            options = open_core.call_args.kwargs['options']
+            self.assertEqual(options['parallel-n64-cpucore'], 'cached_interpreter')
+            self.assertEqual(options['parallel-n64-gfxplugin'], 'angrylion')  # The rest as always
+            handheld_player.open_core(rom, core, Path(tmp), 'N64', dict(online, options={}))
+            self.assertEqual(open_core.call_args.kwargs['options']['parallel-n64-cpucore'], 'dynamic_recompiler')
+
 
 class SignalSaveTest(unittest.TestCase):
     def test_sigterm_during_play_still_saves_and_closes(self):

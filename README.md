@@ -210,7 +210,7 @@ Games with a multiplayer mode show **Play online** under **Play** (or press O wi
 
 | System | How | Players | Who can join |
 | --- | --- | --- | --- |
-| NES, Super NES, Nintendo 64 | Retro Pocket's own window runs the game on every computer in lockstep: each frame uses every player's buttons, sent a few frames ahead. Every five seconds the computers compare their games; one that drifted continues from the host's. N64 games use the ParaLLEl N64 core online on every system | The game's own number (4 in Smash Bros. and the Stadium games) | The same release of the same game |
+| NES, Super NES, Nintendo 64 | Retro Pocket's own window runs the game on every computer in lockstep: each frame uses every player's buttons, sent a few frames ahead. Every five seconds the computers compare their games; one that drifted continues from the host's. N64 games use the ParaLLEl N64 core online on every system. In a room that mixes Apple Silicon Macs with other computers, it runs N64 games in a mode that plays the same on both kinds of processor and takes about twice the processor time | The game's own number (4 in Smash Bros. and the Stadium games) | The same release of the same game |
 | Game Boy, Game Boy Color | A link cable between the two games (Gambatte) | 2 | Red, Blue and Yellow trade and battle with each other, and with Gold, Silver and Crystal (Time Capsule). Other games link with themselves |
 | Game Boy Advance | A link cable (gpSP): the Cable Club | 2 | Ruby, Sapphire, Emerald, FireRed and LeafGreen |
 | Nintendo DS | melonDS local wireless | 2 | Diamond, Pearl, Platinum, HeartGold and SoulSilver; Black, White, Black 2 and White 2. Other games (Mario Kart DS, New Super Mario Bros., Kirby Super Star Ultra...) with themselves |

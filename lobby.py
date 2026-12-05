@@ -45,6 +45,7 @@ tunnels only reach the host's own emulator port.
 from collections import deque
 import ipaddress
 import json
+import platform
 import secrets
 import select
 import selectors
@@ -76,6 +77,10 @@ TWO_PLAYERS = {'link', 'netpacket'}    # A link cable joins two
 # The host's emulator listens here (UDP)
 TUNNEL_PORTS = {mode: ports[0] for mode, ports in netguard.HOST_PORTS.items()}
 MAX_MEMBERS = 8
+# ParaLLEl N64's recompiler writes different machine code for Apple Silicon (ARM) and other (x86)
+# processors, and their games drift apart; its cached interpreter plays the same on both, at about half
+# the speed. A room with both kinds of computer plays N64 that way.
+MIXED_PROCESSOR_OPTIONS = {'N64': {'parallel-n64-cpucore': 'cached_interpreter'}}
 PORT_TRIES = 10  # The room's port is DEFAULT_PORT or one of the next nine (netguard.ROOM_PORTS)
 GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room learns of a member's game
 LOBBY_LIMIT = 64 * 1024
@@ -84,6 +89,12 @@ TIMEOUT = 20.0
 HANDSHAKE_TIMEOUT = 10.0       # To prove it knows the room's key
 PENDING_PER_ADDRESS = 8        # Connections from one address still doing that (a whole room behind one router)
 WFC_PLAYERS = 4                # Mario Kart DS and Brawl play four at a time online
+
+
+def processor():
+    """This computer's kind of processor, as a room compares them: 'arm64', 'x86_64' or what Python says."""
+    machine = platform.machine().lower()
+    return {'aarch64': 'arm64', 'amd64': 'x86_64', 'x64': 'x86_64'}.get(machine, machine)
 
 
 def online_mode(game):
@@ -588,7 +599,8 @@ class Hub:
         self.wanted_port = port
         self.port = None
         self.lock = threading.RLock()
-        self.members = {0: {'id': 0, 'name': self.name, 'game': self.game, 'rtt': 0, 'host': True}}
+        self.members = {0: {'id': 0, 'name': self.name, 'game': self.game, 'rtt': 0, 'host': True,
+                            'cpu': processor()}}
         self.peers = {}          # socket -> _Peer
         self.session = None
         self.closed = False
@@ -737,6 +749,9 @@ class Hub:
                       'host_game': self.game.get('title', '')}
             if self.mode == 'netpacket':
                 common['serial'] = 'mul_poke'
+            mixed = MIXED_PROCESSOR_OPTIONS.get(self.game.get('platform'))
+            if mixed and len({m.get('cpu') for m in players}) > 1:  # A player that doesn't say counts as other
+                common['options'] = dict(mixed)
             for member in players[1:]:
                 peer = self._peer_of(member['id'])
                 if peer is not None:
@@ -1070,7 +1085,8 @@ class Hub:
         game['release'] = clean_name(game.get('release') or '', '', 60) or None
         member_id = self._next_member
         self._next_member += 1
-        self.members[member_id] = {'id': member_id, 'name': clean_name(hello.get('name')), 'game': game, 'rtt': 0}
+        self.members[member_id] = {'id': member_id, 'name': clean_name(hello.get('name')), 'game': game, 'rtt': 0,
+                                   'cpu': str(hello.get('cpu') or '')[:16]}
         peer.role, peer.member = 'lobby', member_id
         self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port}))
         self._note(f"{self.members[member_id]['name']} joined with {game['title']}")
@@ -1183,7 +1199,8 @@ class Guest:
         sock.settimeout(TIMEOUT)
         self.sock = sock
         self.send(json_frame(HELLO, {'app': 'retro-pocket', 'protocol': PROTOCOL, 'role': 'lobby',
-                                     'name': self.name, 'version': self.version, 'game': self.game}))
+                                     'name': self.name, 'version': self.version, 'game': self.game,
+                                     'cpu': processor()}))
         frames = Frames(64 * 1024 * 1024)
         try:
             while not self.closed:

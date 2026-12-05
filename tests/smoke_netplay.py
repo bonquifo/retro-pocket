@@ -90,7 +90,7 @@ def lockstep(rom, core, platform, frames='1800', count='2'):
                 checks.setdefault(int(words[4]), set()).add(words[6])
             elif line.startswith('FINAL'):
                 print(line)
-                finals.add(line.split()[5])
+                finals.add(line.split()[6])
             elif 'drifted' in line or 'resynchron' in line or 'Traceback' in line or 'Error' in line:
                 print(line)
     differing = sorted(frame for frame, values in checks.items() if len(values) > 1)

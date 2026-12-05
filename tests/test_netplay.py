@@ -215,6 +215,32 @@ class TestRoom(unittest.TestCase):
         self.assertTrue(wait_for(lambda: room.guests[0].closed))
         self.assertEqual(room.guests[0].error, 'The host closed the room')
 
+    def test_n64_plays_one_way_when_the_room_mixes_processors(self):
+        def options(game, processors):
+            room = Room(self, game, guests=len(processors) - 1)
+            with room.hub.lock:
+                members = sorted(room.hub.members.values(), key=lambda m: m['id'])
+                self.assertEqual({m['cpu'] for m in members}, {lobby.processor()})  # Each one says what it has
+                for member, cpu in zip(members, processors):
+                    member['cpu'] = cpu
+            settings = room.start()
+            room.hub.close()
+            self.assertEqual(len({tuple(sorted((s.get('options') or {}).items())) for s in settings}), 1)
+            return settings[0].get('options')
+        n64 = {'id': 'n64-test', 'title': 'Test Smash', 'platform': 'N64', 'players': 4, 'release': 'USA'}
+        interpreter = {'parallel-n64-cpucore': 'cached_interpreter'}
+        self.assertIsNone(options(n64, ['x86_64', 'x86_64']))             # Windows and Linux: the recompiler
+        self.assertIsNone(options(n64, ['arm64', 'arm64']))               # Two Apple Silicon Macs too
+        self.assertEqual(options(n64, ['x86_64', 'x86_64', 'arm64']), interpreter)
+        self.assertEqual(options(n64, ['arm64', '']), interpreter)        # A player that doesn't say
+        self.assertIsNone(options(SNES, ['x86_64', 'arm64']))             # Snes9x plays the same on both
+
+    def test_processor_names(self):
+        for machine, expected in (('AMD64', 'x86_64'), ('x86_64', 'x86_64'), ('arm64', 'arm64'),
+                                  ('aarch64', 'arm64'), ('riscv64', 'riscv64')):
+            with mock.patch('platform.machine', return_value=machine):
+                self.assertEqual(lobby.processor(), expected)
+
     def test_input_delay_follows_the_slowest_ping(self):
         def delay(game, guests, rtt):
             room = Room(self, game, guests=guests)
