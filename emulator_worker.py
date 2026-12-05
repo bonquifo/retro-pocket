@@ -1,6 +1,7 @@
 """Worker process: isolate native emulator crashes from the catalogue."""
 import argparse
 import json
+import os
 from pathlib import Path
 import signal
 import shutil
@@ -13,6 +14,10 @@ from library import Library
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT_PREFIX = 'rp-launch-'
+ROOM_KEY_VARIABLE = 'RETRO_POCKET_ROOM_KEY'  # netplay.ROOM_KEY_VARIABLE
+# An online room's key: for the built-in player, which connects to the room; the
+# emulators don't get it (main() takes it out of the environment they inherit).
+_room_key = None
 
 
 def cleanup_stale_snapshots(saves):
@@ -44,9 +49,12 @@ LINK_CORES = {'GB': 'gambatte', 'GBC': 'gambatte', 'GBA': 'gpsp'}
 def built_in_player(stage, core_path, saves, game, platform, online=None):
     argv = [sys.executable, '-u', ROOT / 'handheld_player.py', stage, core_path, saves, game['title'],
             '--platform', platform]
+    env = None
     if online:
         argv += ['--online', json.dumps(online)]
-    return compat.popen(argv)
+        if _room_key:
+            env = dict(os.environ, **{ROOM_KEY_VARIABLE: _room_key})
+    return compat.popen(argv, env=env)
 
 
 def _n64_built_in(online):
@@ -172,6 +180,8 @@ def main():
     parser.add_argument('--online', help='online play settings from the lobby (JSON)')
     parser.add_argument('game')
     args = parser.parse_args()
+    global _room_key
+    _room_key = os.environ.pop(ROOM_KEY_VARIABLE, None)
     try:
         online = json.loads(args.online) if args.online else None
         return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core, online)

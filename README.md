@@ -204,7 +204,7 @@ Emulators run in separate processes, so an emulator crash does not close the lib
 Games with a multiplayer mode show **Play online** under **Play** (or press O with the game selected). Windows, Linux and both Mac versions play together. Every player needs Retro Pocket and their own dump of a game that can join (see the table).
 
 1. Each player selects the game in their library, chooses **Play online** and types a name.
-2. One player chooses **Host a room**. The room shows an invite code of ten letters and digits (**Copy** copies it) and its address on the local network. On the same network, the room appears by itself in the others' list of rooms: click it. From elsewhere, type the invite code (or an address such as `203.0.113.5:47630`) and choose **Join**.
+2. One player chooses **Host a room**. The room shows an invite code of 25 letters and digits in groups of five (**Copy** copies it) and its address on the local network. The code holds the room's key, so share it only with your players. On the same network, the room appears by itself in the others' list of rooms: click it. From elsewhere, type the invite code and choose **Join**.
 3. The room lists its players with their ping, and anything that stops one from playing, such as another release of the game. When everyone is in, the host chooses **Start game** and the game starts on every computer.
 4. When a game ends, everyone is back in the room and the host can start another. **Leave room** (or **Close room** for the host) ends it.
 
@@ -219,10 +219,25 @@ Games with a multiplayer mode show **Play online** under **Play** (or press O wi
 
 Wii U, Switch and Pokémon mini games have no online play here.
 
+### Nintendo WFC games
+
+Mario Kart DS and Super Smash Bros. Brawl can also play their own internet modes, which went away when Nintendo closed Nintendo Wi-Fi Connection in 2014. In their rooms, **Room type** chooses **Nintendo WFC**, and the host's Retro Pocket stands in for Nintendo's servers: logging in, finding opponents and passing the race or battle between the players, all through the room. When the game opens, go online in it the usual way (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; Brawl: Wi-Fi, then With Anyone), everyone picking the same. The players in the room find each other, and nobody outside the room is there. Matches with friends from the game's friend roster weren't tested.
+
+| Game | Release | Players |
+| --- | --- | --- |
+| Mario Kart DS | USA, Australia | 4 |
+| Super Smash Bros. Brawl | USA and Canada (Rev 2) | 4 |
+
+Other releases of these games use their console's usual way (DS wireless or Dolphin NetPlay), and the room says which release Nintendo WFC needs. Retro Pocket points each game at the room with a cheat (melonDS) or a patch (Dolphin) used only for that launch: the next launch outside a WFC room plays the unchanged game. Only one player per computer can play a Nintendo WFC game, as the game's servers have to be on fixed ports there.
+
+The Pokémon games keep the online play in the table above. Their Nintendo WFC services (the GTS, Wi-Fi Club and so on) aren't served here. Super Smash Bros. for Wii U can't play online again: its Nintendo Network service needs a real console's keys and a Nintendo account, which Retro Pocket doesn't use.
+
 - **Saves:** in lockstep games only the host's game saves (the guests play the host's game, so their own saves are left alone). Link cable, DS and 3DS players each save their own game, as after a real trade.
 - **DS, 3DS, GameCube and Wii:** these emulators connect by themselves. Retro Pocket fills in their network settings, and the room shows each player what to click when the emulator opens (for example in Dolphin: Tools → Start NetPlay, then Host, or Connect with the address already filled in). Their traffic travels through the room, so guests always connect to their own computer (127.0.0.1) and nothing but the host's room port has to be reachable.
 - **Reaching the host:** the room uses TCP port 47630 (or the next free one) on the host's computer. Retro Pocket asks the host's router to forward it (UPnP) and the room says whether that worked; if not, forward that port to the host's computer by hand, or play on one network. The first time you host, Windows and macOS ask whether Retro Pocket may accept connections: allow it.
 - **Speed:** lockstep games wait for every player's buttons before each frame. When a game starts, the room sets how far ahead they are sent from the slowest player's ping: on one network the buttons answer at once; over the internet they lag by a few frames, up to a sixth of a second. Link cable play over the internet is slower than on one network (each byte makes a round trip through the room), so trades take longer.
+- **Security:** everything between the players and the room is encrypted and checked, with keys from a fresh key exchange for each connection combined with the room's key from the invite code (X25519, BLAKE2b and SHAKE-256). Without the code, a computer can't join the room, read its traffic, or change it unnoticed. Games get the key from Retro Pocket directly, never on a command line where other programs could read it. A room visible on the local network gives its key to computers there that ask, so they can join with a click. Turn off **Visible on my network** to hide the room, and everyone then needs the code. Codes from earlier versions of Retro Pocket (ten letters and digits) no longer work: every player needs this version.
+- **What the room doesn't cover:** on the host's computer, the emulator that hosts (Dolphin NetPlay on UDP 2626, melonDS on 7064, Azahar on 24872) listens on its own network too, not only for the room. Other computers on that network could reach it directly, the way they could without Retro Pocket. Nintendo WFC servers listen only on the player's own computer. Like any online game, the games themselves read what the other players' games send. Play with people you know.
 - **Leaving:** when a player leaves or their connection drops, the others play on and the game window says so: in lockstep games that player's side stands still, and a link cable is unplugged. A guest who loses the host plays on alone. The room stays open for the next game.
 
 ## Updates

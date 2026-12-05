@@ -76,6 +76,26 @@ class DolphinLaunchTests(unittest.TestCase):
         self.assertEqual(launch(self.rom, 'wii-battle-revolution', self.saves).wait(timeout=10), 0)
         self.assertEqual(config.read_text(), '[Wiimote1]\nButtons/A = P\n')
 
+    def test_nintendo_wfc_rooms_patch_the_game_without_netplay(self):
+        from dolphin_backend import launch
+        import wfc
+
+        patches = self.saves / 'wii-smash-brawl' / 'GameSettings' / 'RSBE01r2.ini'
+        room = {'mode': 'wfc', 'name': 'Ana', 'address': '127.0.0.1', 'port': 2626}
+        # The stand-in insists on --batch --exec ROM: the game itself starts, not NetPlay.
+        self.assertEqual(launch(self.rom, 'wii-smash-brawl', self.saves, online=room).wait(timeout=10), 0)
+        text = patches.read_text()
+        self.assertTrue(text.startswith(wfc.PATCH_MARK))
+        self.assertIn('[OnFrame_Enabled]', text)
+        self.assertNotIn('NetPlay', (self.saves / 'wii-smash-brawl' / 'Config' / 'Dolphin.ini').read_text())
+        self.assertEqual(launch(self.rom, 'wii-smash-brawl', self.saves).wait(timeout=10), 0)
+        self.assertFalse(patches.exists())  # Played alone next: unpatched
+        patches.write_text('[OnFrame]\n$Mine\n')  # The player's own file is left alone
+        self.assertEqual(launch(self.rom, 'wii-smash-brawl', self.saves).wait(timeout=10), 0)
+        self.assertEqual(patches.read_text(), '[OnFrame]\n$Mine\n')
+        with self.assertRaisesRegex(ValueError, 'Nintendo WFC'):
+            launch(self.rom, 'one', self.saves, online=room)
+
     def test_user_directory_persists_per_title_and_is_isolated(self):
         from dolphin_backend import launch
 

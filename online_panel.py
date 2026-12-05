@@ -4,6 +4,9 @@ It takes the place of the cover grid and details while it is open. The host
 sees the room's invite code and who joined; Start game sends every player
 their seat and starts the host's own game. A guest's game starts by itself
 when the host starts. The panel never shows where games are kept.
+
+Mario Kart DS and Super Smash Bros. Brawl can also play their own Nintendo
+WFC modes in a room (wfc.py): the host picks the room's type before hosting.
 """
 import json
 import os
@@ -15,6 +18,7 @@ import time
 import pygame as pg
 
 import lobby
+import wfc
 
 AREA = pg.Rect(28, 112, 784, 460)
 LEFT_X, LEFT_W = 48, 430
@@ -30,7 +34,12 @@ DESCRIPTIONS = {
     'dolphin': 'Dolphin NetPlay: everyone plays together. Each player needs this same release of the game.',
     'melonds': "Nintendo DS wireless play for two: trades, battles and the game's own wireless modes.",
     'azahar': '3DS local wireless play through an Azahar room: trades, battles and multiplayer modes.',
+    'wfc': "The game's own Nintendo WFC modes, served by the host's Retro Pocket: everyone in the room "
+           'finds each other there, up to four players.',
 }
+# The room types a host picks from, by mode.
+MODE_LABELS = {'wfc': 'Nintendo WFC', 'melonds': 'DS wireless', 'dolphin': 'Dolphin NetPlay',
+               'lockstep': 'Shared game', 'link': 'Link cable', 'netpacket': 'Link cable', 'azahar': 'Azahar room'}
 # What to do in emulators that connect by themselves: (host, guest).
 GUIDES = {
     'dolphin': ('When Dolphin opens: Tools > Start NetPlay, Host tab, pick the game, Host. Click Start '
@@ -40,6 +49,10 @@ GUIDES = {
                 'When melonDS opens: Multiplayer > Join LAN game > Direct connect, enter 127.0.0.1.'),
     'azahar': ('When Azahar opens: Multiplayer > Host Room (filled in) > Host Room.',
                'When Azahar opens: Multiplayer > Direct Connect (filled in) > Connect.'),
+    'wfc': ("When the game opens, go online in it (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; "
+            "Brawl: Wi-Fi, then With Anyone). Everyone picks the same: the room's players meet there.",
+            "When the game opens, go online in it (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; "
+            "Brawl: Wi-Fi, then With Anyone), the same as the host: the room's players meet there."),
 }
 DISCOVER_EVERY = 3.0
 
@@ -48,9 +61,11 @@ class OnlinePanel:
     def __init__(self, app, game):
         self.app = app
         self.game = game
-        self.mode = lobby.online_mode(game)
         release = getattr(app.library, 'release', lambda game: None)(game)
         self.room_game = dict(game, release=release)
+        self.modes = lobby.online_modes(game, release) or [lobby.online_mode(game)]
+        self.mode = self.modes[0]   # The room type to host; a joined room's own once known
+        self.wfc_note = wfc.release_problem(game, release)  # Why Nintendo WFC isn't offered, if it has one
         self.settings_path = Path(app.library.root) / 'online.json'
         saved = self._load()
         self.name = lobby.clean_name(saved.get('name') or 'Player')
@@ -101,18 +116,18 @@ class OnlinePanel:
         self.name = lobby.clean_name(self.name)
         self._save()
         try:
-            self.hub = lobby.Hub(self.name, self.room_game, version=self._version()).start()
+            self.hub = lobby.Hub(self.name, self.room_game, version=self._version(), mode=self.mode).start()
         except (OSError, ValueError) as exc:
             self.message = f'Could not open a room: {exc}'
             return
         self.view = 'hosting'
         self.message = ''
 
-    def join(self, address=None):
+    def join(self, address=None, key=None):
         self._leave_field()
         text = address or self.address
         try:
-            host, port = lobby.parse_address(text)
+            host, port, code_key = lobby.parse_address(text)
         except ValueError as exc:
             self.message = str(exc)
             return
@@ -120,12 +135,21 @@ class OnlinePanel:
             self.address = text.strip()
         self.name = lobby.clean_name(self.name)
         self._save()
-        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version())
+        self.guest = lobby.Guest((host, port), self.name, self.room_game, version=self._version(),
+                                 key=key or code_key)
         self.view = 'joining'
         self.message = ''
 
     def join_room(self, room):
-        self.join(f"{room['address']}:{room['port']}")
+        self.join(f"{room['address']}:{room['port']}", key=room.get('key'))
+
+    def next_mode(self):
+        """The menu's room type button: the next way this game plays online."""
+        self.mode = self.modes[(self.modes.index(self.mode) + 1) % len(self.modes)]
+
+    def toggle_visible(self):
+        if self.hub is not None:
+            self.hub.visible = not self.hub.visible
 
     def leave(self):
         """Close the room (host) or leave it (guest); back to the start."""
@@ -174,6 +198,8 @@ class OnlinePanel:
             return
         if self.view == 'joining' and guest.connected:
             self.view = 'joined'
+        if guest.state and guest.state.get('mode') in DESCRIPTIONS:
+            self.mode = guest.state['mode']
         if guest.closed:
             self.message = guest.error or 'The room closed'
             self.guest = None
@@ -183,7 +209,11 @@ class OnlinePanel:
             start = guest.started.popleft()
             if self.playing:
                 continue
-            problem = self.app.start_online(self.game, guest.online_settings(start))
+            try:
+                problem = self.app.start_online(self.game, guest.online_settings(start))
+            except OSError as exc:
+                problem = (f'Could not open the Nintendo WFC ports on this computer ({exc.strerror or exc}): '
+                           'another program may be using them')
             if problem:
                 self.message = problem
                 guest.game_status(False, problem)
@@ -282,6 +312,12 @@ class OnlinePanel:
         app = self.app
         app.text('Your name', LEFT_X, y, size=20, color='#bac9da')
         self.field('name', (LEFT_X, y + 22, 300, 40), self.name, 'Player')
+        if len(self.modes) > 1:  # The room type, for hosting
+            app.text('Room', LEFT_X + 312, y, size=20, color='#bac9da')
+            app.action(MODE_LABELS.get(self.mode, self.mode), (LEFT_X + 312, y + 22, 170, 40), self.next_mode,
+                       name='online:mode')
+        elif self.wfc_note:
+            app.wrapped(self.wfc_note, LEFT_X + 312, y + 2, width=LEFT_W - 312 + 60, max_lines=3)
         y += 82
         app.action('Host a room', (LEFT_X, y, 200, 40), self.host, primary=True, name='online:host')
         app.wrapped('Friends join with the invite code it shows.', LEFT_X + 214, y + 2, width=LEFT_W - 214,
@@ -296,17 +332,19 @@ class OnlinePanel:
             app.wrapped('None found yet. Rooms on your network show up here by themselves.', RIGHT_X,
                         AREA.y + 46, width=RIGHT_W)
         for i, room in enumerate(self.rooms[:7]):
-            label = f"{room['name']}: {room['game']}  ({room['members']}/{room['players']})"
+            kind = ', Nintendo WFC' if room.get('mode') == 'wfc' else ''
+            label = f"{room['name']}: {room['game']}{kind}  ({room['members']}/{room['players']})"
             app.action(label, (RIGHT_X, AREA.y + 46 + i * 48, RIGHT_W, 40), lambda room=room: self.join_room(room),
                        centered=False, name=f'online:room:{i}')
 
     def draw_hosting(self, y):
         app, hub = self.app, self.hub
         code, reach = hub.invite()
-        app.text('Invite code', LEFT_X, y, size=20, color='#bac9da')
-        app.text(code, LEFT_X, y + 22, size=40)
-        app.action('Copy', (LEFT_X + 250, y + 18, 90, 38), lambda: self.copy(code), name='online:copy')
-        y += 70
+        app.text('Invite code (it holds the room\'s key: share it only with your players)', LEFT_X, y, size=20,
+                 color='#bac9da', width=LEFT_W)
+        app.text(code, LEFT_X, y + 26, size=29, width=LEFT_W - 96)
+        app.action('Copy', (LEFT_X + LEFT_W - 86, y + 20, 86, 36), lambda: self.copy(code), name='online:copy')
+        y += 64
         reach_text = hub.upnp_status or ''
         if reach == 'network':
             reach_text = ' '.join((reach_text.rstrip('.') + '.' if reach_text and not reach_text.endswith('…')
@@ -329,6 +367,10 @@ class OnlinePanel:
             app.text('Waiting for players…', LEFT_X, BOTTOM_Y + 10, color='#bac9da')
         app.action('Close room', (LEFT_X + 192, BOTTOM_Y, 150, 40), self.leave, name='online:close')
         self.draw_members(state)
+        # On: computers on this network see the room, and may join without the code.
+        label = 'Visible on my network'
+        app.pill('online:visible', label, RIGHT_X + RIGHT_W - app.fonts[20].size(label)[0] - 26, AREA.y + 14,
+                 hub.visible, self.toggle_visible)
 
     def draw_joining(self, y):
         host, port = self.guest.address

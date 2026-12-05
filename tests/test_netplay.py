@@ -1,7 +1,9 @@
 """Online play: rooms (lobby.py) and the game sessions (netplay.py), on this computer."""
+import http.client
 import socket
 import struct
 import sys
+import threading
 import time
 import unittest
 import zlib
@@ -11,9 +13,15 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import lobby  # noqa: E402
 import netplay  # noqa: E402
+import room_crypto  # noqa: E402
+import wfc  # noqa: E402
 
 SNES = {'id': 'snes-test', 'title': 'Test Kart', 'platform': 'SNES', 'players': 2, 'release': 'USA'}
 GB = {'id': 'pokemon-red', 'title': 'Red', 'platform': 'GB', 'players': 2}
+MKDS = {'id': 'nds-mario-kart-ds', 'title': 'Mario Kart DS', 'platform': 'NDS', 'players': 8,
+        'release': 'USA, Australia (En,Fr,De,Es,It)'}
+BRAWL = {'id': 'wii-smash-brawl', 'title': 'Super Smash Bros. Brawl', 'platform': 'Wii', 'players': 4,
+         'release': 'USA (Rev 2) (RVZ)'}
 
 
 def wait_for(condition, timeout=5.0, step=0.01):
@@ -51,12 +59,13 @@ class FakeCore:
 class Room:
     """A hub with a host and guests joined, started: (hub, [settings per seat])."""
 
-    def __init__(self, test, game, guests=1, guest_game=None):
-        self.hub = lobby.Hub('Host', game, port=0, upnp=False)
+    def __init__(self, test, game, guests=1, guest_game=None, **hub):
+        self.hub = lobby.Hub('Host', game, port=0, upnp=False, **hub)
         self.hub.wanted_port = _free_port()
         self.hub.start()
         test.addCleanup(self.hub.close)
-        self.guests = [lobby.Guest(('127.0.0.1', self.hub.port), f'Guest {i + 1}', guest_game or game)
+        self.guests = [lobby.Guest(('127.0.0.1', self.hub.port), f'Guest {i + 1}', guest_game or game,
+                                   key=self.hub.key)
                        for i in range(guests)]
         for guest in self.guests:
             test.addCleanup(guest.leave)
@@ -71,9 +80,16 @@ class Room:
 
 
 def _free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
+    """A port free for TCP and UDP (Windows keeps some UDP ranges for Hyper-V and WSL)."""
+    while True:
+        with socket.socket() as probe, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+            try:
+                udp.bind(('0.0.0.0', port))
+            except OSError:
+                continue
+            return port
 
 
 def run_lockstep(sessions, cores, frames, pads=None, timeout=20.0):
@@ -109,15 +125,19 @@ def busy_pads(slot, tick):
 class TestAddresses(unittest.TestCase):
     def test_invite_codes_round_trip(self):
         for ip, port in (('203.0.113.5', 47630), ('10.0.0.1', 1), ('255.255.255.255', 65535)):
-            code = lobby.invite_code(ip, port)
-            self.assertRegex(code, r'^[0-9A-Z]{5}-[0-9A-Z]{5}$')
-            self.assertEqual(lobby.parse_address(code), (ip, port))
-            self.assertEqual(lobby.parse_address(code.lower().replace('-', ' ')), (ip, port))
+            key = room_crypto.new_room_key()
+            code = lobby.invite_code(ip, port, key)
+            self.assertRegex(code, r'^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$')
+            self.assertEqual(lobby.parse_address(code), (ip, port, key))
+            self.assertEqual(lobby.parse_address(code.lower().replace('-', ' ')), (ip, port, key))
+            self.assertEqual(lobby.parse_key(lobby.key_text(key)), key)
+        # A code from before rooms had keys: the address alone.
+        self.assertEqual(lobby.parse_address(lobby.invite_code('10.0.0.1', 5)), ('10.0.0.1', 5, None))
 
     def test_addresses(self):
-        self.assertEqual(lobby.parse_address(' 192.168.1.20:47631 '), ('192.168.1.20', 47631))
-        self.assertEqual(lobby.parse_address('example.org'), ('example.org', netplay.DEFAULT_PORT))
-        self.assertEqual(lobby.parse_address('[2001:db8::1]:5000'), ('2001:db8::1', 5000))
+        self.assertEqual(lobby.parse_address(' 192.168.1.20:47631 '), ('192.168.1.20', 47631, None))
+        self.assertEqual(lobby.parse_address('example.org'), ('example.org', netplay.DEFAULT_PORT, None))
+        self.assertEqual(lobby.parse_address('[2001:db8::1]:5000'), ('2001:db8::1', 5000, None))
         for bad in ('', 'host:port', 'host:70000', 'two words'):
             with self.assertRaises(ValueError):
                 lobby.parse_address(bad)
@@ -139,6 +159,17 @@ class TestRules(unittest.TestCase):
         self.assertIn('Game Boy game', lobby.can_play_together(GB, {'id': 'x', 'platform': 'GBA', 'players': 2}))
         self.assertIn("can't link", lobby.can_play_together(GB, dict(gold, id='pokemon-pinball')))
         self.assertIn('Game Boy game', lobby.can_play_together(GB, dict(gold, id='pokemon-green-jp', players=1)))
+
+    def test_nintendo_wfc_rooms(self):
+        self.assertEqual(lobby.online_modes(MKDS, MKDS['release']), ['wfc', 'melonds'])
+        self.assertEqual(lobby.online_modes(BRAWL, BRAWL['release']), ['wfc', 'dolphin'])
+        self.assertEqual(lobby.online_modes(BRAWL, 'USA (Rev 1)'), ['dolphin'])  # The patches fit revision 2
+        self.assertEqual(lobby.online_modes(dict(MKDS, id='pokemon-platinum'), 'USA'), ['melonds'])
+        self.assertIsNone(lobby.can_play_together(MKDS, MKDS, 'wfc'))
+        self.assertIn('USA', lobby.can_play_together(MKDS, dict(MKDS, release='Japan'), 'wfc'))
+        self.assertIn('pick it', lobby.can_play_together(MKDS, BRAWL, 'wfc'))
+        with self.assertRaises(ValueError):
+            lobby.Hub('Host', dict(MKDS, release='Japan'), upnp=False, mode='wfc')
 
     def test_names_are_cleaned(self):
         self.assertEqual(lobby.clean_name('  Ann\x00\n  Lee  '), 'Ann Lee')
@@ -209,7 +240,7 @@ class TestRoom(unittest.TestCase):
         room = Room(self, SNES)
         host, _ = room.start()
         for token, slot in (('wrong', 1), (host['token'], 7)):
-            connection = netplay.Connection(('127.0.0.1', room.hub.port), token, slot)
+            connection = netplay.Connection(('127.0.0.1', room.hub.port), token, slot, key=room.hub.key)
             self.addCleanup(connection.close)
             self.assertTrue(wait_for(lambda: connection.closed))
             self.assertIn((netplay.ERROR,), [(kind,) for kind, _ in connection.messages])
@@ -217,7 +248,12 @@ class TestRoom(unittest.TestCase):
     def test_lan_discovery(self):
         room = Room(self, SNES, guests=0)
         rooms = lobby.discover(timeout=1.0, port=room.hub.port)
-        self.assertIn(('Host', 'Test Kart', room.hub.port), [(r['name'], r['game'], r['port']) for r in rooms])
+        self.assertIn(('Host', 'Test Kart', room.hub.port, room.hub.key),
+                      [(r['name'], r['game'], r['port'], r['key']) for r in rooms])
+        # Joining by address on this network: the room tells its key.
+        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES)
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.connected))
 
     def test_a_full_room_refuses(self):
         room = Room(self, SNES, guests=lobby.MAX_MEMBERS - 1)
@@ -225,6 +261,163 @@ class TestRoom(unittest.TestCase):
         self.addCleanup(late.leave)
         self.assertTrue(wait_for(lambda: late.closed or late.error))
         self.assertIn('full', late.error)
+
+
+class Tap:
+    """A relay between a guest and the hub: keeps what crosses it, and can flip a bit of the guest's bytes."""
+
+    def __init__(self, test, port, flip_at=None):
+        self.seen = bytearray()
+        self.from_hub = bytearray()
+        self.flip_at = flip_at
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        test.addCleanup(self.listener.close)
+        self.socks = []
+        test.addCleanup(lambda: [s.close() for s in self.socks])
+        threading.Thread(target=self._run, args=(port,), daemon=True).start()
+
+    def _run(self, port):
+        guest, _ = self.listener.accept()
+        hub = socket.create_connection(('127.0.0.1', port))
+        self.socks += [guest, hub]
+        threading.Thread(target=self._pump, args=(guest, hub, True), daemon=True).start()
+        self._pump(hub, guest, False)
+
+    def _pump(self, source, target, from_guest):
+        sent = 0
+        try:
+            while True:
+                data = bytearray(source.recv(65536))
+                if not data:
+                    break
+                if from_guest and self.flip_at is not None and sent <= self.flip_at < sent + len(data):
+                    data[self.flip_at - sent] ^= 1
+                sent += len(data)
+                self.seen += data
+                if not from_guest:
+                    self.from_hub += data
+                target.sendall(data)
+        except OSError:
+            pass
+        for sock in (source, target):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class TestSecurity(unittest.TestCase):
+    def test_nothing_readable_crosses_the_network(self):
+        room = Room(self, SNES, guests=0)
+        tap = Tap(self, room.hub.port)
+        guest = lobby.Guest(('127.0.0.1', tap.port), 'Secret Name', SNES, key=room.hub.key)
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.state and len(guest.state['members']) == 2))
+        for text in (b'Secret Name', b'Test Kart', b'retro-pocket', b'Host'):
+            self.assertNotIn(text, tap.seen)
+
+    def test_the_wrong_key_gets_nothing(self):
+        room = Room(self, SNES, guests=0)
+        tap = Tap(self, room.hub.port)
+        guest = lobby.Guest(('127.0.0.1', tap.port), 'Guess', SNES, key=room_crypto.new_room_key())
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.closed))
+        self.assertIn('check the invite code', guest.error)
+        self.assertEqual(len(room.hub.state()['members']), 1)
+        self.assertEqual(len(tap.from_hub), room_crypto.HELLO_SIZE)  # Its half of the handshake, nothing more
+
+    def test_a_changed_byte_ends_the_connection(self):
+        room = Room(self, SNES, guests=0)
+        tap = Tap(self, room.hub.port, flip_at=room_crypto.HELLO_SIZE + 10)  # In the first record
+        guest = lobby.Guest(('127.0.0.1', tap.port), 'Guest', SNES, key=room.hub.key)
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.closed))
+        self.assertEqual(len(room.hub.state()['members']), 1)
+
+    def test_strangers_are_dropped(self):
+        room = Room(self, SNES, guests=0)
+        old = socket.create_connection(('127.0.0.1', room.hub.port), timeout=5)  # A client without encryption
+        self.addCleanup(old.close)
+        old.sendall(netplay.json_frame(netplay.HELLO, {'app': 'retro-pocket', 'protocol': 1, 'role': 'lobby',
+                                                       'name': 'Old', 'game': SNES}))
+        self.assertEqual(old.recv(100), b'')
+        with mock.patch.object(lobby, 'HANDSHAKE_TIMEOUT', 0.2):
+            quiet = socket.create_connection(('127.0.0.1', room.hub.port), timeout=8)  # Says nothing
+            self.addCleanup(quiet.close)
+            self.assertEqual(quiet.recv(100), b'')
+        self.assertEqual(len(room.hub.state()['members']), 1)
+
+    def test_a_hidden_room(self):
+        room = Room(self, SNES, guests=0, visible=False)
+        self.assertNotIn(room.hub.port, [r['port'] for r in lobby.discover(timeout=0.8, port=room.hub.port)])
+        guest = lobby.Guest(('127.0.0.1', room.hub.port), 'Neighbour', SNES)  # No key: asks the room
+        self.addCleanup(guest.leave)
+        self.assertTrue(wait_for(lambda: guest.closed))
+        self.assertIn('invite code', guest.error)
+        code, _ = room.hub.invite()
+        host, port, key = lobby.parse_address(code)
+        self.assertEqual(key, room.hub.key)
+
+    def test_only_nearby_computers_learn_the_key(self):
+        self.assertTrue(all(lobby._nearby(ip) for ip in ('127.0.0.1', '192.168.1.5', '10.1.2.3', '169.254.0.9')))
+        self.assertFalse(any(lobby._nearby(ip) for ip in ('1.1.1.1', '8.8.8.8', 'nonsense')))
+
+    def test_game_connections_need_the_key(self):
+        room = Room(self, SNES)
+        host, _ = room.start()
+        connection = netplay.Connection(('127.0.0.1', room.hub.port), host['token'], 1,
+                                        key=room_crypto.new_room_key())
+        self.addCleanup(connection.close)
+        self.assertTrue(wait_for(lambda: connection.closed))
+        self.assertEqual(list(connection.messages), [])
+
+    def test_the_key_stays_off_the_command_line(self):
+        from session import EmulatorSession
+        captured = {}
+        with mock.patch.object(EmulatorSession, 'start', lambda argv, log, env=None: captured.update(
+                argv=argv, env=env)):
+            library = mock.Mock(root=Path(self._tmp()), rom_dir=None)
+            EmulatorSession.for_game(library, SNES, online={'mode': 'lockstep', 'key': 'ab' * 10, 'slot': 1})
+        self.assertNotIn('ab' * 10, ' '.join(map(str, captured['argv'])))
+        self.assertEqual(captured['env'][netplay.ROOM_KEY_VARIABLE], 'ab' * 10)
+
+    def _tmp(self):
+        import tempfile
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, folder, True)
+        return folder
+
+
+class TestNintendoWfcRoom(unittest.TestCase):
+    def test_a_guests_game_goes_online_through_the_room(self):
+        from test_wfc import nas, read_gamespy
+        room = Room(self, MKDS, mode='wfc', local_front=False)  # The host's own game isn't played here
+        self.assertEqual(room.hub.state()['players'], 4)  # Four at a time online, of Mario Kart DS's eight
+        host, guest = room.start()                             # Opens the guest's front
+        self.addCleanup(room.guests[0]._close_front)
+        self.assertEqual((host['mode'], guest['mode']), ('wfc', 'wfc'))
+        created = nas({'action': 'acctcreate', 'gamecd': 'AMCE', 'unitcd': '0'})
+        self.assertEqual(created['returncd'], '002')
+        answer = nas({'action': 'login', 'userid': created['userid'], 'gamecd': 'AMCE', 'unitcd': '0',
+                      'gsbrcd': 'AMCEroom', 'ingamesn': 'Guest'.encode('utf-16-le')})
+        sock = socket.create_connection(('127.0.0.1', 29900), timeout=5)
+        self.addCleanup(sock.close)
+        _, _, fields = read_gamespy(sock)
+        mine = 'g' * 32
+        sock.sendall(wfc.gamespy('login', '', challenge=mine, authtoken=answer['token'], id=1,
+                                 response=wfc.gpcm_proof(answer['challenge'], answer['token'], mine,
+                                                         fields['challenge'])))
+        command, value, reply = read_gamespy(sock)
+        self.assertEqual((command, value), ('lc', '2'))
+        self.assertIn(int(reply['profileid']), room.hub.session['wfc'].logins)  # On the host's server
+        sock.close()
+        room.hub.end_game()
+        self.assertTrue(wait_for(lambda: room.guests[0].front is None))
+        with self.assertRaises(OSError):  # The ports are closed
+            http.client.HTTPConnection('127.0.0.1', wfc.HTTP_PORT, timeout=2).request('GET', '/')
 
 
 class TestLockstep(unittest.TestCase):

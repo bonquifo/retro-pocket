@@ -9,6 +9,8 @@ runs its own copy of melonDS, made of hard links, inside its save folder:
     saves/<game>/<game>.sav           the cartridge save, written by melonDS
     saves/<game>/melonds/melonDS.app  the game's linked copy of melonDS
     saves/<game>/melonds/portable/    its settings
+    saves/<game>/<game>.mch           in a Nintendo WFC room: the cheat pointing
+                                      the game's online play at Retro Pocket (wfc.py)
 """
 import os
 from pathlib import Path
@@ -16,6 +18,7 @@ import subprocess
 
 import compat
 from controls import LAYOUT, qt_keycode
+import wfc
 
 # melonDS 1.1 ships with no keyboard mapping at all. Its buttons, in its own
 # names, take the shared layout (controls.LAYOUT).
@@ -73,7 +76,29 @@ def online_settings(online) -> dict:
                     'HostNumPlayers': str(max(2, min(16, int(online.get('players', 2)))))}}
 
 
-def _write_settings(folder: Path, online=None):
+def wfc_cheats(staged: Path, online) -> dict:
+    """In a Nintendo WFC room, write the cheat that points the game at Retro Pocket where melonDS
+    reads it (beside the ROM); otherwise remove ours. Returns the melonDS.toml values to set."""
+    path = staged.with_suffix('.mch')
+    if online and online.get('mode') == 'wfc':
+        with staged.open('rb') as rom:
+            rom.seek(12)
+            text = wfc.ds_cheats(rom.read(4).decode('ascii', 'replace'))
+        if text is None:
+            raise ValueError("This release has no Nintendo WFC play here")
+        path.write_text(text, encoding='ascii')
+        return {'Instance0': {'EnableCheats': 'true'}}
+    try:
+        ours = path.read_text(encoding='ascii', errors='replace').startswith(wfc.CHEAT_MARK)
+    except OSError:
+        return {}  # None there, or the player's own
+    if not ours:
+        return {}
+    path.unlink(missing_ok=True)
+    return {'Instance0': {'EnableCheats': 'false'}}
+
+
+def _write_settings(folder: Path, online=None, extra=None):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with (folder / _SETTINGS).open('x', encoding='utf-8') as output:
@@ -85,8 +110,10 @@ def _write_settings(folder: Path, online=None):
         text = path.read_text(encoding='utf-8', errors='replace')
         if '[Instance0]' not in text.splitlines():
             path.write_text('[Instance0]\n' + text, encoding='utf-8')
-    if online:
+    if online and online.get('mode') != 'wfc':
         compat.update_ini(folder / _SETTINGS, online_settings(online))
+    if extra:
+        compat.update_ini(folder / _SETTINGS, extra)
 
 
 def start(executable: Path, staged: Path, directory: Path, online=None) -> subprocess.Popen:
@@ -96,15 +123,16 @@ def start(executable: Path, staged: Path, directory: Path, online=None) -> subpr
     if compat.is_link(profile) or compat.is_link(portable):
         raise ValueError('melonDS profile must not be a symlink')
     executable = Path(executable)
+    cheats = wfc_cheats(staged, online)
     if not (compat.WINDOWS or compat.MACOS) and (executable.suffix == '.AppImage'
                                                  or executable.parts[1:2] in (('usr',), ('app',))):
         # Linux: an AppImage (or a distribution's melonDS) can't have a folder beside its
         # program, so melonDS's settings folder ($XDG_CONFIG_HOME/melonDS) is the game's own.
-        _write_settings(profile / 'melonDS', online)
+        _write_settings(profile / 'melonDS', online, cheats)
         env = compat.appimage_env() if executable.suffix == '.AppImage' else dict(os.environ)
         env['XDG_CONFIG_HOME'] = str(profile)
         return compat.popen([executable, str(staged)], cwd=profile, env=env)
     files, program = _program_files(executable)
     compat.private_install(files, profile)
-    _write_settings(portable, online)
+    _write_settings(portable, online, cheats)
     return compat.popen([profile / program, str(staged)], cwd=profile)

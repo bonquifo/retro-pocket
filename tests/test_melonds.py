@@ -103,6 +103,27 @@ class MelonDSLaunchTest(unittest.TestCase):
         self.assertEqual((copy / 'Contents' / 'Resources' / 'melon.icns').read_bytes(), b'icon')
         self.assertTrue(seen['portable'])  # melonDS looks beside the .app on macOS
 
+    def test_nintendo_wfc_rooms_write_the_cheat_and_remove_it_after(self):
+        import wfc
+        program = support.program(self.root / 'melonDS', REPORT)
+        self.rom.write_bytes(bytes(12) + b'AMCE' + bytes(16))  # Mario Kart DS (USA) header
+        cheats = self.rom.with_suffix('.mch')
+        settings = self.saves / 'melonds' / 'portable' / 'melonDS.toml'
+        room = {'mode': 'wfc', 'name': 'Ana', 'players': 3}
+        self.assertEqual(melonds_backend.start(program, self.rom, self.saves, online=room).wait(timeout=10), 0)
+        self.assertTrue(cheats.read_text().startswith(wfc.CHEAT_MARK))
+        self.assertIn('EnableCheats = true', settings.read_text())
+        self.assertNotIn('PlayerName', settings.read_text())  # Not a local wireless room
+        self.run_melonds(program)  # Played alone next: no cheat
+        self.assertFalse(cheats.exists())
+        self.assertIn('EnableCheats = false', settings.read_text())
+        cheats.write_text('CAT My codes\n')  # The player's own cheats are left alone
+        self.run_melonds(program)
+        self.assertEqual(cheats.read_text(), 'CAT My codes\n')
+        self.rom.write_bytes(bytes(12) + b'AMCJ' + bytes(16))  # A release without WFC support
+        with self.assertRaisesRegex(ValueError, 'Nintendo WFC'):
+            melonds_backend.start(program, self.rom, self.saves, online=room)
+
     def test_refuses_a_linked_profile_folder(self):
         outside = self.root / 'outside'
         outside.mkdir()

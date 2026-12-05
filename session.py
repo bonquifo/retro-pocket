@@ -17,19 +17,19 @@ class EmulatorSession:
     job: object = None  # Windows: the Job Object holding the game's process tree
 
     @classmethod
-    def start(cls, argv, log):
+    def start(cls, argv, log, env=None):
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with log.open('wb') as output:
             if compat.WINDOWS:
                 # Its own process group (Ctrl+C in the app's console doesn't reach
                 # the game) and no console window of its own.
                 process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
-                                           stderr=subprocess.STDOUT,
+                                           stderr=subprocess.STDOUT, env=env,
                                            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
                                            | subprocess.CREATE_NO_WINDOW)
             else:
                 process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
-                                           stderr=subprocess.STDOUT, start_new_session=True)
+                                           stderr=subprocess.STDOUT, start_new_session=True, env=env)
         job = None
         if compat.WINDOWS:
             try:
@@ -51,10 +51,16 @@ class EmulatorSession:
             argv[3:3] = ['--core', core_path]
         if getattr(library, 'rom_dir', None) is not None:
             argv[3:3] = ['--rom-dir', str(Path(library.rom_dir).resolve())]
+        env = None
         if online:
             import json
+            from netplay import ROOM_KEY_VARIABLE
+            online = dict(online)
+            key = online.pop('key', None)
+            if key:  # Not on the command line, which other programs can read
+                env = dict(os.environ, **{ROOM_KEY_VARIABLE: key})
             argv[3:3] = ['--online', json.dumps(online)]
-        return cls.start(argv, path)
+        return cls.start(argv, path, env)
 
     def request_stop(self, force=False):
         if self.process.poll() is not None:

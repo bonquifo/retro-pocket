@@ -22,7 +22,10 @@ A player that leaves (or a lost connection) never freezes the others: from
 then on their seat's input is neutral, or the link cable is unplugged.
 
 Messages are frames: a 4-byte big-endian length (type byte and payload), a
-type byte and the payload. lobby.py uses the same framing.
+type byte and the payload. lobby.py uses the same framing. Connections are
+encrypted with the room's key (room_crypto.py); the game process gets it
+from the environment (ROOM_KEY_VARIABLE), not its command line, which other
+programs on the computer can read.
 """
 from collections import deque
 import json
@@ -34,7 +37,8 @@ import threading
 import time
 import zlib
 
-PROTOCOL = 1
+PROTOCOL = 2
+ROOM_KEY_VARIABLE = 'RETRO_POCKET_ROOM_KEY'  # The room's key, in hexadecimal
 VERBOSE = bool(os.environ.get('RETRO_POCKET_NETPLAY_LOG'))  # Checksums to stderr, for tests
 DEFAULT_PORT = 47630
 MAX_FRAME = 64 * 1024 * 1024
@@ -114,9 +118,9 @@ def decode_pad(data: bytes):
 class Connection:
     """A game process's link to the hub: a reader thread and a queue of messages."""
 
-    def __init__(self, address, token, slot, name='Player', timeout=15):
-        host, port = address
-        self.sock = socket.create_connection((host, port), timeout=timeout)
+    def __init__(self, address, token, slot, name='Player', timeout=15, key=None):
+        import room_crypto
+        self.sock = room_crypto.connect(address, key, timeout=timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.sock.settimeout(None)
         self.messages = deque()
@@ -177,8 +181,11 @@ def connect(online):
     if mode not in SESSIONS:
         raise ValueError(f'Unknown online play mode {mode!r}')
     host, _, port = str(online['address']).rpartition(':')
+    key = online.get('key') or os.environ.get(ROOM_KEY_VARIABLE)
+    if not key:
+        raise ValueError("Online play needs the room's key")
     connection = Connection((host.strip('[]'), int(port)), online['token'], int(online['slot']),
-                            online.get('name', 'Player'))
+                            online.get('name', 'Player'), key=bytes.fromhex(key))
     try:
         return SESSIONS[mode](connection, online)
     except BaseException:

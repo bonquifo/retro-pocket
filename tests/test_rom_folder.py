@@ -209,7 +209,7 @@ class RomFolderWorkerTests(unittest.TestCase):
             catalog = d / 'catalog.json'
             catalog.write_text(json.dumps([entry('red', b'r')]))
             lib = Library(d / 'data', catalog, rom_dir=d / 'roms')
-            with patch.object(EmulatorSession, 'start', side_effect=lambda argv, log: argv):
+            with patch.object(EmulatorSession, 'start', side_effect=lambda argv, log, env=None: argv):
                 argv = EmulatorSession.for_game(lib, lib.games[0])
             self.assertEqual(argv[argv.index('--rom-dir') + 1], str(d / 'roms'))
             self.assertEqual(argv[-2:], ['--', 'red'])

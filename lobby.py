@@ -5,11 +5,19 @@ next free one) and every message goes through it, so only the host's port
 has to be reachable from the internet. Retro Pocket asks the host's router to
 forward it (UPnP); without that, the host forwards it by hand. Players on
 the same network find rooms by themselves (a UDP broadcast on that port).
-Others join with an invite code (the host's address and port, written as
-ten letters and digits) or an address such as 203.0.113.5:47630.
+Others join with the invite code: the host's address and port (ten letters
+and digits), then the room's key (fifteen more).
+
+Every connection to the room is encrypted and authenticated with that key
+(room_crypto.py): someone without the invite code can't join, read or change
+what the players send. A room is visible on its own network unless the host
+hides it; then computers there learn the key by asking (and only they: the
+answer goes to private addresses alone).
 
 Each player picks a game in their library first, then hosts or joins with
-it. What a room can play depends on the console (MODES):
+it. What a room can play depends on the console (MODES), and for Mario Kart
+DS and Super Smash Bros. Brawl, also the games' own Nintendo Wi-Fi Connection
+modes, which the host's Retro Pocket serves (wfc.py; mode 'wfc'). Otherwise:
 
 - NES, SNES, N64: every player runs the same dump in the built-in player,
   in lockstep (netplay.py). Up to the game's number of players.
@@ -26,7 +34,8 @@ Wii U and Switch games have no online play here.
 
 The host's hub runs on a thread of its own; the library's main loop reads
 its state and starts the games. Nothing here trusts what arrives: names are
-cleaned, sizes limited, game connections need the room's random token, and
+cleaned, sizes limited, connections must prove they know the room's key
+within seconds, game connections also need the game's random token, and
 tunnels only reach the host's own emulator port.
 """
 from collections import deque
@@ -44,9 +53,11 @@ from xml.etree import ElementTree
 
 from netplay import (BROADCAST, DEFAULT_PORT, ERROR, G_DATA, G_JOINED, G_LEFT, HELLO, PROTOCOL, WELCOME, Frames,
                      frame, json_frame)
+import room_crypto
+import wfc
 
-STATE, START, END, PING, PONG, BYE, GAME_STATUS, TUNNEL = 3, 6, 7, 8, 9, 11, 12, 31
-DISCOVER = b'RETRO-POCKET?1'
+STATE, START, END, PING, PONG, BYE, GAME_STATUS, TUNNEL, WFC = 3, 6, 7, 8, 9, 11, 12, 31, 32
+DISCOVER = b'RETRO-POCKET?2'
 MODES = {'NES': 'lockstep', 'SNES': 'lockstep', 'N64': 'lockstep', 'GB': 'link', 'GBC': 'link',
          'GBA': 'netpacket', 'GCN': 'dolphin', 'Wii': 'dolphin', 'NDS': 'melonds', '3DS': 'azahar'}
 FAMILIES = {'GB': 'Game Boy', 'GBC': 'Game Boy', 'GBA': 'Game Boy Advance', 'NDS': 'Nintendo DS',
@@ -59,6 +70,9 @@ GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room l
 LOBBY_LIMIT = 64 * 1024
 PING_EVERY = 2.0
 TIMEOUT = 20.0
+HANDSHAKE_TIMEOUT = 10.0       # To prove it knows the room's key
+PENDING_PER_ADDRESS = 8        # Connections from one address still doing that (a whole room behind one router)
+WFC_PLAYERS = 4                # Mario Kart DS and Brawl play four at a time online
 
 
 def online_mode(game):
@@ -67,11 +81,25 @@ def online_mode(game):
     return mode if mode and int(game.get('players', 1) or 1) > 1 else None
 
 
-def can_play_together(host_game, guest_game):
-    """None if a guest's game can join the host's room, else why not."""
-    mode = MODES.get(host_game.get('platform'))
+def online_modes(game, release=None):
+    """Every way a game can play online here, the usual first: its own Nintendo WFC modes ('wfc')
+    where Retro Pocket serves them for this release, then its console's way (online_mode)."""
+    modes = ['wfc'] if wfc.room_game(game, release) else []
+    mode = online_mode(game)
+    return modes + [mode] if mode else modes
+
+
+def can_play_together(host_game, guest_game, mode=None):
+    """None if a guest's game can join the host's room (playing ``mode``), else why not."""
+    mode = mode or MODES.get(host_game.get('platform'))
     if mode is None:
         return f"{host_game.get('title', 'This game')} has no online play"
+    if mode == 'wfc':
+        if guest_game.get('id') != host_game.get('id'):
+            return f"Needs {host_game.get('title')}: pick it in the library to join"
+        if wfc.room_game(guest_game) is None:
+            return wfc.release_problem(guest_game) or 'This game has no Nintendo WFC play here'
+        return None
     if mode in SAME_DUMP:
         if guest_game.get('id') != host_game.get('id'):
             return f"Needs {host_game.get('title')}: pick it in the library to join"
@@ -116,25 +144,54 @@ def clean_name(name, fallback='Player', limit=24):
 # ----- Addresses and invite codes ------------------------------------------------
 
 _ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'  # Crockford's base 32: no I, L, O or U
+KEY_CHARACTERS = room_crypto.KEY_BITS // 5
 
 
-def invite_code(ip, port=DEFAULT_PORT):
-    """Ten characters for an IPv4 address and port, such as 'K3F9Z-Q2MAB'."""
+def _encode(number, length):
+    return ''.join(_ALPHABET[(number >> (5 * i)) & 31] for i in reversed(range(length)))
+
+
+def _decode(code):
+    number = 0
+    for c in code:
+        number = number << 5 | _ALPHABET.index(c)
+    return number
+
+
+def _normalize(text):
+    return text.strip().upper().replace('-', '').replace(' ', '').replace('O', '0').replace('I', '1').replace('L', '1')
+
+
+def key_text(key):
+    """A room key as fifteen invite code characters."""
+    return _encode(int.from_bytes(room_crypto.check_room_key(key), 'big'), KEY_CHARACTERS)
+
+
+def parse_key(text):
+    """A room key from key_text(); ValueError if it isn't one."""
+    code = _normalize(str(text))
+    if len(code) != KEY_CHARACTERS or not all(c in _ALPHABET for c in code):
+        raise ValueError('not a room key')
+    return _decode(code).to_bytes(room_crypto.KEY_BYTES, 'big')
+
+
+def invite_code(ip, port=DEFAULT_PORT, key=None):
+    """A room's invite code: its IPv4 address and port, then its key, in groups of five,
+    such as 'K3F9Z-Q2MAB-7T0VE-1RX4P-HHM2D' (the first two groups alone without a key)."""
     number = int.from_bytes(ipaddress.IPv4Address(ip).packed + struct.pack('!H', port), 'big')
-    text = ''.join(_ALPHABET[(number >> (5 * i)) & 31] for i in reversed(range(10)))
-    return f'{text[:5]}-{text[5:]}'
+    text = _encode(number, 10) + (key_text(key) if key is not None else '')
+    return '-'.join(text[i:i + 5] for i in range(0, len(text), 5))
 
 
 def parse_address(text):
-    """(host, port) from an invite code, 'host:port', '[v6]:port' or a bare host; ValueError if neither."""
+    """(host, port, key) from an invite code, or (host, port, None) from 'host:port', '[v6]:port',
+    a bare host or an invite code from before rooms had keys; ValueError if neither."""
     text = text.strip()
-    code = text.upper().replace('-', '').replace(' ', '').replace('O', '0').replace('I', '1').replace('L', '1')
-    if len(code) == 10 and all(c in _ALPHABET for c in code):
-        number = 0
-        for c in code:
-            number = number << 5 | _ALPHABET.index(c)
-        packed = number.to_bytes(7, 'big')[1:]
-        return str(ipaddress.IPv4Address(packed[:4])), struct.unpack('!H', packed[4:])[0]
+    code = _normalize(text)
+    if len(code) in (10, 10 + KEY_CHARACTERS) and all(c in _ALPHABET for c in code):
+        packed = _decode(code[:10]).to_bytes(7, 'big')[1:]
+        key = _decode(code[10:]).to_bytes(room_crypto.KEY_BYTES, 'big') if code[10:] else None
+        return str(ipaddress.IPv4Address(packed[:4])), struct.unpack('!H', packed[4:])[0], key
     if text.startswith('['):
         host, _, rest = text[1:].partition(']')
         port = rest.lstrip(':') or DEFAULT_PORT
@@ -148,7 +205,7 @@ def parse_address(text):
         raise ValueError('That is not an invite code or address') from None
     if not host or not 0 < port < 65536 or any(c.isspace() for c in host):
         raise ValueError('That is not an invite code or address')
-    return host, port
+    return host, port, None
 
 
 def local_address():
@@ -258,8 +315,40 @@ class PortMapper:
 
 # ----- LAN discovery ---------------------------------------------------------------
 
+def _nearby(ip):
+    """An address on this computer's own kind of network (private, link-local or loopback)."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def find_key(address, timeout=1.5):
+    """A room's key, asked of the room itself: a room visible on its network tells computers there."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.settimeout(0.3)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            probe.sendto(DISCOVER, address)
+            try:
+                data, source = probe.recvfrom(4096)
+                room = json.loads(data)
+            except (socket.timeout, ValueError):
+                continue
+            if isinstance(room, dict) and room.get('app') == 'retro-pocket' and room.get('key'):
+                return parse_key(room['key'])
+    except (OSError, ValueError):
+        pass
+    finally:
+        probe.close()
+    return None
+
+
 def discover(timeout=1.2, port=DEFAULT_PORT):
-    """Rooms on this network: [{'name', 'game', 'address', 'port', 'players', 'members'}]."""
+    """Rooms on this network: [{'name', 'game', 'mode', 'address', 'port', 'players', 'members', 'key'}]
+    (key: None for a room hidden from its network)."""
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     probe.settimeout(0.2)
@@ -283,10 +372,18 @@ def discover(timeout=1.2, port=DEFAULT_PORT):
             except (socket.timeout, ValueError, OSError):
                 continue
             if isinstance(room, dict) and room.get('app') == 'retro-pocket':
-                key = (address, int(room.get('port', 0)))
-                found[key] = {'name': clean_name(room.get('name', '')), 'game': clean_name(room.get('game', ''), ''),
-                              'address': address, 'port': int(room.get('port', 0)),
-                              'players': int(room.get('players', 2)), 'members': int(room.get('members', 1))}
+                try:
+                    secret = parse_key(room['key']) if room.get('key') else None
+                    entry = {'name': clean_name(room.get('name', '')),
+                             'game': clean_name(room.get('game', ''), ''),
+                             'mode': room.get('mode') if room.get('mode') in (*MODES.values(), 'wfc') else None,
+                             'address': address, 'port': int(room.get('port', 0)),
+                             'players': int(room.get('players', 2)), 'members': int(room.get('members', 1)),
+                             'key': secret}
+                except (ValueError, TypeError):
+                    continue
+                if entry['key'] is not None:  # Rooms hidden from their network aren't listed
+                    found[(address, entry['port'])] = entry
     finally:
         probe.close()
     # The same room reached as itself and as this computer: keep one.
@@ -299,7 +396,7 @@ def discover(timeout=1.2, port=DEFAULT_PORT):
 # ----- The host's hub ----------------------------------------------------------------
 
 class _Peer:
-    def __init__(self, sock, address):
+    def __init__(self, sock, address, room_key):
         self.sock = sock
         self.address = address
         self.frames = Frames(LOBBY_LIMIT)
@@ -307,16 +404,30 @@ class _Peer:
         self.role = None
         self.member = None
         self.slot = None
-        self.seen = time.monotonic()
+        self.seen = self.accepted = time.monotonic()
+        self.handshake = room_crypto.Handshake(room_key, initiator=False)
+        self.hello = bytearray()  # The other side's half of the handshake, as it arrives
+        self.channel = None
 
 
 class Hub:
-    """The host's room: lobby members, then the players of a game, on one port."""
+    """The host's room: lobby members, then the players of a game, on one port.
 
-    def __init__(self, name, game, port=DEFAULT_PORT, version='', upnp=True):
+    ``mode`` is how its games play (one of online_modes(game)), the console's
+    way by default. ``local_front``: whether the host's own game plays Nintendo
+    WFC on this computer (tests run without).
+    """
+
+    def __init__(self, name, game, port=DEFAULT_PORT, version='', upnp=True, mode=None, visible=True,
+                 local_front=True):
         self.name = clean_name(name)
         self.game = dict(game)
-        self.mode = MODES[game['platform']]
+        self.mode = mode or MODES[game['platform']]
+        if self.mode == 'wfc' and wfc.room_game(self.game) is None:
+            raise ValueError(wfc.release_problem(self.game) or 'This game has no Nintendo WFC play here')
+        self.key = room_crypto.new_room_key()
+        self.visible = visible     # Computers on this network may learn the key (and see the room)
+        self.local_front = local_front
         self.version = version
         self.wanted_port = port
         self.port = None
@@ -335,7 +446,9 @@ class Hub:
 
     # Starting and stopping
     def start(self):
-        last = None
+        # A port free for TCP (the room) and UDP (discovery on its network), else for TCP alone.
+        # Windows keeps ranges of UDP ports for Hyper-V and WSL, which TCP may still use.
+        last, tcp_only, found = None, None, None
         for port in range(self.wanted_port, self.wanted_port + 10):
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             if not hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
@@ -347,21 +460,31 @@ class Hub:
                 listener.close()
                 last = exc
                 continue
-            self.listener, self.port = listener, port
+            discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                discovery.bind(('0.0.0.0', port))
+            except OSError:
+                discovery.close()
+                if tcp_only is None:
+                    tcp_only = (listener, port)
+                else:
+                    listener.close()
+                continue
+            found = (listener, port, discovery)
             break
-        else:
+        if found is None and tcp_only is None:
             raise OSError(f'No free port from {self.wanted_port}: {last}')
+        if found is None:
+            found = (*tcp_only, None)
+        elif tcp_only is not None:
+            tcp_only[0].close()
+        self.listener, self.port, self.discovery = found
         self.listener.setblocking(False)
         self.selector.register(self.listener, selectors.EVENT_READ, 'listen')
         self.selector.register(self._wake_r, selectors.EVENT_READ, 'wake')
-        self.discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            self.discovery.bind(('0.0.0.0', self.port))
+        if self.discovery is not None:
             self.discovery.setblocking(False)
             self.selector.register(self.discovery, selectors.EVENT_READ, 'discovery')
-        except OSError:
-            self.discovery.close()
-            self.discovery = None
         threading.Thread(target=self._loop, name='lobby-hub', daemon=True).start()
         if self.upnp is not None:
             threading.Thread(target=self._open_router, name='lobby-upnp', daemon=True).start()
@@ -385,6 +508,8 @@ class Hub:
             self.closed = True
             for peer in list(self.peers.values()):
                 self._queue(peer, json_frame(BYE, {'message': 'The host closed the room'}))
+            if self.session is not None:
+                self._stop_wfc(self.session)
         self._wake()
         if self.upnp is not None:
             threading.Thread(target=self.upnp.unmap, daemon=True).start()
@@ -394,14 +519,14 @@ class Hub:
         """(invite code, where it works) for this room."""
         external = self.upnp.external_ip if self.upnp else None
         if external:
-            return invite_code(external, self.port), 'internet'
-        return invite_code(local_address(), self.port), 'network'
+            return invite_code(external, self.port, self.key), 'internet'
+        return invite_code(local_address(), self.port, self.key), 'network'
 
     def state(self):
         with self.lock:
             members = [{'id': m['id'], 'name': m['name'], 'game': m['game'].get('title', ''),
                         'rtt': round(m.get('rtt', 0) * 1000), 'host': m.get('host', False),
-                        'problem': None if m.get('host') else can_play_together(self.game, m['game'])}
+                        'problem': None if m.get('host') else can_play_together(self.game, m['game'], self.mode)}
                        for m in sorted(self.members.values(), key=lambda m: m['id'])]
             return {'host': self.name, 'game': self.game.get('title', ''), 'game_id': self.game.get('id'),
                     'mode': self.mode, 'players': self.capacity(), 'members': members,
@@ -411,7 +536,8 @@ class Hub:
         # melonDS's guests also connect to each other directly, which the room's relay can't carry: two players.
         if self.mode in TWO_PLAYERS or self.mode == 'melonds':
             return 2
-        return max(2, min(MAX_MEMBERS, int(self.game.get('players', 2))))
+        most = WFC_PLAYERS if self.mode == 'wfc' else MAX_MEMBERS
+        return max(2, min(most, int(self.game.get('players', 2))))
 
     # Starting a game
     def start_game(self):
@@ -420,7 +546,7 @@ class Hub:
             if self.session is not None:
                 raise ValueError('A game is already running in this room')
             ready = [m for m in sorted(self.members.values(), key=lambda m: m['id'])
-                     if m.get('host') or not can_play_together(self.game, m['game'])]
+                     if m.get('host') or not can_play_together(self.game, m['game'], self.mode)]
             if len(ready) < 2:
                 raise ValueError('Waiting for someone to join with a game that can play here')
             players = ready[:self.capacity()]
@@ -432,8 +558,11 @@ class Hub:
             # up to a whole one. In frames, plus a margin.
             one_way = worst if len(players) > 2 else worst / 2
             delay = max(2, min(10, 2 + int(one_way * 60 + 0.999)))
-            self.session = {'token': token, 'slots': slots, 'games': {}, 'queues': {s: [] for s in slots.values()},
-                            'left': set(), 'tunnels': {}}
+            session = {'token': token, 'slots': slots, 'games': {}, 'queues': {s: [] for s in slots.values()},
+                       'left': set(), 'tunnels': {}, 'wfc': None, 'front': None}
+            if self.mode == 'wfc':
+                self._start_wfc(session, [m['id'] for m in players])  # ValueError if it can't
+            self.session = session
             common = {'mode': self.mode, 'token': token, 'players': len(players), 'delay': delay, 'names': names,
                       'host_game': self.game.get('title', '')}
             if self.mode == 'netpacket':
@@ -449,12 +578,13 @@ class Hub:
                         self._queue(peer, json_frame(ERROR, {'message': 'The room is full: watch this time'}))
             self._broadcast_state()
         self._wake()
-        return dict(common, slot=0, name=self.name, address=f'127.0.0.1:{self.port}')
+        return dict(common, slot=0, name=self.name, address=f'127.0.0.1:{self.port}', key=self.key.hex())
 
     def end_game(self):
         with self.lock:
             if self.session is None:
                 return
+            self._stop_wfc(self.session)
             for sock in self.session['tunnels'].values():
                 self._unregister(sock)
                 sock.close()
@@ -465,6 +595,42 @@ class Hub:
                     self._queue(peer, json_frame(END, {}))
             self.session = None
             self._broadcast_state()
+        self._wake()
+
+    # Nintendo WFC: the server here, every player's front on their computer (the host's too)
+    def _start_wfc(self, session, members):
+        server = wfc.Server(wfc.room_game(self.game), self._wfc_send)
+        if self.local_front:
+            front = wfc.Front(lambda message: server.feed(0, message))
+            try:
+                front.start()
+            except OSError as exc:
+                raise ValueError('Could not open the Nintendo WFC ports on this computer '
+                                 f'({exc.strerror or exc}): another program may be using them') from None
+            session['front'] = front
+        session['wfc'] = server.start()
+        for member in members:
+            server.join(member)
+
+    def _stop_wfc(self, session):
+        for part in ('wfc', 'front'):
+            if session.get(part) is not None:
+                session[part].close()
+                session[part] = None
+
+    def _wfc_send(self, machine, message):
+        """The server's messages (its own thread): to the host's front, or through a member's connection."""
+        with self.lock:
+            session = self.session
+            if session is None or session.get('wfc') is None:
+                return
+            if machine == 0:
+                if session['front'] is not None:
+                    session['front'].deliver(message)
+                return
+            peer = self._peer_of(machine)
+            if peer is not None:
+                self._queue(peer, frame(WFC, message))
         self._wake()
 
     # Internals (the hub thread, or under self.lock)
@@ -478,7 +644,9 @@ class Hub:
         return next((p for p in self.peers.values() if p.role == 'lobby' and p.member == member_id), None)
 
     def _queue(self, peer, data):
-        peer.out += data
+        # Encrypted, and only to a connection that proved it knows the room's key.
+        if peer.channel is not None and peer.channel.authenticated:
+            peer.out += peer.channel.seal(data)
 
     def _broadcast_state(self):
         state = json_frame(STATE, self.state())
@@ -528,9 +696,11 @@ class Hub:
                             self._queue(peer, frame(PING, struct.pack('!d', now)))
                         # Lobby members answer pings; a game's connection may be quiet (a link cable at rest).
                         if (peer.role == 'lobby' and now - peer.seen > TIMEOUT) or (
-                                peer.role is None and now - peer.seen > 10):
+                                peer.role is None and now - peer.accepted > HANDSHAKE_TIMEOUT):
                             self._drop(peer)
         with self.lock:
+            if self.session is not None:
+                self._stop_wfc(self.session)
             for peer in list(self.peers.values()):
                 self._drop(peer)
             for sock in (self.listener, self.discovery, self._wake_r, self._wake_w):
@@ -545,12 +715,13 @@ class Hub:
             sock, address = self.listener.accept()
         except OSError:
             return
-        if len(self.peers) >= 4 * MAX_MEMBERS:
+        pending = sum(1 for p in self.peers.values() if p.role is None and p.address[0] == address[0])
+        if len(self.peers) >= 4 * MAX_MEMBERS or pending >= PENDING_PER_ADDRESS:
             sock.close()
             return
         sock.setblocking(False)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        peer = _Peer(sock, address)
+        peer = _Peer(sock, address, self.key)
         self.peers[sock] = peer
         self.selector.register(sock, selectors.EVENT_READ, peer)
 
@@ -562,9 +733,13 @@ class Hub:
         if data != DISCOVER or self.closed:
             return
         with self.lock:
+            if not self.visible:
+                return  # Hidden: only the invite code leads here
             answer = {'app': 'retro-pocket', 'protocol': PROTOCOL, 'name': self.name,
-                      'game': self.game.get('title', ''), 'port': self.port, 'players': self.capacity(),
-                      'members': len(self.members)}
+                      'game': self.game.get('title', ''), 'mode': self.mode, 'port': self.port,
+                      'players': self.capacity(), 'members': len(self.members)}
+            if _nearby(address[0]):
+                answer['key'] = key_text(self.key)
         try:
             self.discovery.sendto(json.dumps(answer).encode(), address)
         except OSError:
@@ -582,9 +757,20 @@ class Hub:
             return
         peer.seen = time.monotonic()
         try:
-            messages = peer.frames.feed(data)
+            if peer.channel is None:  # The handshake: its half, then ours
+                peer.hello += data
+                if len(peer.hello) < room_crypto.HELLO_SIZE:
+                    return
+                peer.channel = peer.handshake.finish(bytes(peer.hello[:room_crypto.HELLO_SIZE]))
+                peer.channel.limit = LOBBY_LIMIT  # Until a record checks out
+                peer.out += peer.handshake.hello
+                data, peer.hello = bytes(peer.hello[room_crypto.HELLO_SIZE:]), None
+            plain = peer.channel.open(data)
+            if peer.channel.authenticated:
+                peer.channel.limit = room_crypto.RECORD_MAX
+            messages = peer.frames.feed(plain)
         except ValueError:
-            self._drop(peer)
+            self._drop(peer)  # Not this room's key, or something tampered with
             return
         for kind, payload in messages:
             if peer.sock not in self.peers:
@@ -632,6 +818,8 @@ class Hub:
                 if tunnel is not None:
                     self._unregister(tunnel)
                     tunnel.close()
+                if session.get('wfc') is not None:
+                    session['wfc'].leave(peer.member)
             self._broadcast_state()
         elif peer.role == 'game' and self.session is not None and peer.slot is not None:
             if self.session['games'].get(peer.slot) is peer:
@@ -680,6 +868,10 @@ class Hub:
                     self._note(f"{self.members[peer.member]['name']}: {clean_name(status['message'], '', 80)}")
         elif kind == TUNNEL:
             self._tunnel_out(peer, payload)
+        elif kind == WFC:
+            session = self.session
+            if session and session.get('wfc') is not None and peer.member in session['slots']:
+                session['wfc'].feed(peer.member, payload)
 
     def _hello(self, peer, hello):
         if hello.get('app') != 'retro-pocket' or int(hello.get('protocol', 0)) != PROTOCOL:
@@ -759,13 +951,18 @@ class Hub:
 # ----- A guest's side ----------------------------------------------------------------
 
 class Guest:
-    """A guest's link to a room: its state, and the game start when the host starts."""
+    """A guest's link to a room: its state, and the game start when the host starts.
 
-    def __init__(self, address, name, game, version=''):
+    ``key`` is the room's key (from its invite code); without one, the room is
+    asked for it, which only a room visible on this network answers.
+    """
+
+    def __init__(self, address, name, game, version='', key=None):
         self.address = address
         self.name = clean_name(name)
         self.game = {key: game.get(key) for key in GAME_FIELDS}
         self.version = version
+        self.key = room_crypto.check_room_key(key) if key is not None else None
         self.state = None
         self.member = None
         self.port = address[1]
@@ -775,16 +972,28 @@ class Guest:
         self.closed = False
         self.connected = False
         self.tunnel = None
+        self.front = None           # Nintendo WFC: this computer's side (wfc.Front)
         self._emulator = None
         self._lock = threading.Lock()
         self.sock = None
         threading.Thread(target=self._run, name='lobby-guest', daemon=True).start()
 
     def _run(self):
+        if self.key is None:
+            self.key = find_key(self.address)
+            if self.key is None:
+                self.error = ("Join with the room's invite code: it holds the room's key "
+                              '(the room may not be on this network, or hidden)')
+                self.closed = True
+                return
         try:
-            sock = socket.create_connection(self.address, timeout=8)
+            sock = room_crypto.connect(self.address, self.key, timeout=8)
         except OSError as exc:
             self.error = f'Could not reach the room ({exc.strerror or exc})'
+            self.closed = True
+            return
+        except ValueError as exc:
+            self.error = f'Could not join: {exc}'
             self.closed = True
             return
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -806,9 +1015,12 @@ class Guest:
             if not self.closed:
                 self.error = self.error or f'Connection lost ({exc})'
         if not self.error and not self.closed:
-            self.error = 'The host closed the room'
+            # A room drops a connection whose key is wrong without a word.
+            self.error = ('The host closed the room' if self.connected else
+                          "The room didn't let this computer in: check the invite code")
         self.closed = True
         self._close_tunnel()
+        self._close_front()
 
     def _message(self, kind, payload):
         if kind == WELCOME:
@@ -823,6 +1035,7 @@ class Guest:
         elif kind == END:
             self.ended = True
             self._close_tunnel()
+            self._close_front()
         elif kind in (ERROR, BYE):
             self.error = clean_name(json.loads(payload).get('message', ''), 'The room refused this', 200)
             if kind == BYE:
@@ -832,6 +1045,8 @@ class Guest:
                 self.tunnel.sendto(payload, self._emulator)
             except OSError:
                 pass
+        elif kind == WFC and self.front is not None:
+            self.front.deliver(payload)
 
     def send(self, data):
         if self.sock is None:
@@ -847,9 +1062,12 @@ class Guest:
         self.send(json_frame(GAME_STATUS, {'running': running, 'message': message}))
 
     def online_settings(self, start):
-        """The settings a started game runs with (handheld_player --online, the backends' online=)."""
+        """The settings a started game runs with (handheld_player --online, the backends' online=).
+        Nintendo WFC: opens this computer's side first (OSError if its ports are taken)."""
         host, _ = self.address
-        settings = dict(start, address=f'{host}:{self.port}')
+        settings = dict(start, address=f'{host}:{self.port}', key=self.key.hex() if self.key else None)
+        if start.get('mode') == 'wfc':
+            self.open_front()
         port = TUNNEL_PORTS.get(start.get('mode'))
         if port is not None:
             if _is_this_computer(host):
@@ -889,11 +1107,24 @@ class Guest:
             except OSError:
                 pass
 
+    def open_front(self):
+        """Nintendo WFC: this computer's side, passing the game's traffic through the room."""
+        self._close_front()
+        front = wfc.Front(lambda message: self.send(frame(WFC, message)))
+        front.start()
+        self.front = front
+
+    def _close_front(self):
+        front, self.front = self.front, None
+        if front is not None:
+            front.close()
+
     def leave(self):
         if not self.closed:
             self.send(frame(BYE))
         self.closed = True
         self._close_tunnel()
+        self._close_front()
         if self.sock is not None:
             try:
                 self.sock.close()

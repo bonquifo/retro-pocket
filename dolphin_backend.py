@@ -115,6 +115,29 @@ def _find_executable() -> Path:
     raise FileNotFoundError(f'Dolphin not found; {_INSTALL_HINT} or set RETRO_POCKET_DOLPHIN')
 
 
+def wfc_patches(directory: Path, game_id: str, on: bool) -> None:
+    """In a Nintendo WFC room, the patches that point the game's online play at Retro Pocket (wfc.py),
+    in a game settings file of their own for the one disc revision they fit; otherwise none."""
+    import wfc
+    patches = wfc.dolphin_patches(game_id)
+    if patches is None:
+        if on:
+            raise ValueError('This game has no Nintendo WFC play here')
+        return
+    name, text = patches
+    path = directory / 'GameSettings' / name
+    if on:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return
+    try:
+        ours = path.read_text(encoding='utf-8', errors='replace').startswith(wfc.PATCH_MARK)
+    except OSError:
+        return
+    if ours:
+        path.unlink(missing_ok=True)
+
+
 def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
     """Start Dolphin; the caller owns the process and the staged image lifetime.
 
@@ -144,6 +167,10 @@ def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.P
     elif game_id.startswith('wii-'):
         _seed_wii_remote(directory)
     rom = rom.resolve()
+    nintendo_wfc = bool(online) and online.get('mode') == 'wfc'
+    wfc_patches(directory, game_id, nintendo_wfc)
+    if nintendo_wfc:
+        online = None  # The game itself goes online: no NetPlay
     compat.update_ini(directory / 'Config' / 'Dolphin.ini', settings(online, rom.parent))
     if online:  # NetPlay needs Dolphin's main window
         return compat.popen([_find_executable(), '--user', str(directory)])
