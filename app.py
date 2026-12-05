@@ -598,10 +598,12 @@ class App:
             if self.session is not None:
                 self.status = 'Close the game first, then restart to update.'
                 return
+            self.status = f'Installing Retro Pocket {updates.release.version}…'
+            self.draw()  # A Mac app in Downloads waits here while macOS asks to let it replace itself
             try:
                 updates.finish(relaunch=True)
             except OSError as exc:
-                self.status = f'Could not start the update: {exc}'
+                self.status = f"The update didn't install: {exc}"
                 return
             self.running = False  # The helper installs the update once this window has closed.
 

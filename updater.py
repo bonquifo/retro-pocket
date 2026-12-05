@@ -13,11 +13,13 @@ Installing an update never touches saves, settings or ROMs:
   2. stage: unpacked next to the installation (same drive, so the swap is a
      rename) and checked to be the expected version for the same system;
   3. apply: once the library has quit, a small helper (PowerShell on
-     Windows, sh elsewhere) puts the old version aside (as a hidden
+     Windows, sh on Linux) puts the old version aside (as a hidden
      ".<name>.old" folder), moves the new one into place, carries the ROM
      folder (and Linux's Python environment) over, removes the old version
-     and starts the new one. If a step fails, the old version is put back;
-     the next start says what happened.
+     and starts the new one. If a step fails, the old version is put back
+     and started; the next start says what happened. A Mac app swaps
+     itself before it quits (see install_here) and the helper only opens
+     the new version.
 """
 from dataclasses import asdict, dataclass
 import hashlib
@@ -71,6 +73,55 @@ class Installation:
     preserve: tuple = ()   # Items in root carried over to the new version
 
 
+def translocated_original(app: Path):
+    """Where a Mac app really is, when macOS runs it from a read-only copy at a random path ("App
+    Translocation": an app opened straight from a download, without Finder moving it, still carries the
+    download's quarantine mark). None if it isn't translocated, or macOS doesn't say."""
+    if not compat.MACOS:
+        return None
+    import ctypes
+    try:
+        cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
+        cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+        cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long,
+                                                               ctypes.c_bool]
+        cf.CFURLGetFileSystemRepresentation.restype = ctypes.c_bool
+        cf.CFURLGetFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p,
+                                                        ctypes.c_long]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        security.SecTranslocateIsTranslocatedURL.restype = ctypes.c_bool
+        security.SecTranslocateIsTranslocatedURL.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool),
+                                                             ctypes.c_void_p]
+        security.SecTranslocateCreateOriginalPathForURL.restype = ctypes.c_void_p
+        security.SecTranslocateCreateOriginalPathForURL.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    except (OSError, AttributeError):
+        return None
+    raw = os.fsencode(app)
+    url = cf.CFURLCreateFromFileSystemRepresentation(None, raw, len(raw), True)
+    if not url:
+        return None
+    original = None
+    try:
+        translocated = ctypes.c_bool(False)
+        if security.SecTranslocateIsTranslocatedURL(url, ctypes.byref(translocated), None) and translocated.value:
+            original = security.SecTranslocateCreateOriginalPathForURL(url, None)
+    finally:
+        cf.CFRelease(url)
+    if not original:
+        return None
+    try:
+        buffer = ctypes.create_string_buffer(4096)
+        if not cf.CFURLGetFileSystemRepresentation(original, True, buffer, len(buffer)):
+            return None
+    finally:
+        cf.CFRelease(original)
+    path = Path(os.fsdecode(buffer.value))
+    if path.suffix != '.app' or not (path / 'Contents' / 'Resources' / 'app' / BUILD_INFO).is_file():
+        return None
+    return path
+
+
 def installation(app_dir=None):
     """This build, or None when running from source (or the build info is unusable)."""
     app_dir = Path(app_dir or compat.APP_DIR)
@@ -91,6 +142,8 @@ def installation(app_dir=None):
         root = app_dir.parents[2]  # X.app/Contents/Resources/app
         if root.suffix != '.app' or app_dir.parent.name != 'Resources':
             return None
+        if '/AppTranslocation/' in root.as_posix():
+            root = translocated_original(root) or root
         preserve = ()  # The ROM folder is ~/Retro Pocket/roms, outside the app
     else:
         root = app_dir
@@ -284,12 +337,93 @@ def cleanup(build):
 
 # ----- Applying --------------------------------------------------------------
 
+def _note(log: Path, text):
+    with open(log, 'a', encoding='utf-8') as output:
+        output.write(f'{time.ctime()}: {text}\n')
+
+
+def _unquarantine(root: Path):
+    """Lift a download's quarantine mark from everything in a Mac app (files this process wrote
+    don't normally carry one; macOS would ask about each marked program inside)."""
+    if not compat.MACOS:
+        return
+    import ctypes
+    try:
+        removexattr = ctypes.CDLL(None).removexattr
+    except (OSError, AttributeError):
+        return
+    removexattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    for folder, _, files in os.walk(root):
+        for path in (folder, *(os.path.join(folder, name) for name in files)):
+            removexattr(os.fsencode(path), b'com.apple.quarantine', 0x0001)  # XATTR_NOFOLLOW
+
+
+def install_here(build, new_root: Path, log: Path):
+    """macOS: swap in the staged version from this process, while the library is still open.
+
+    An app in Downloads, Desktop or Documents can add files there, but before it moves one it didn't
+    make (itself, here) macOS asks the person once, and holds the program until they answer. A helper
+    left at work after the library has gone would wait behind a question that seems to come from
+    nowhere; asked from here, it comes while the library is on screen, and "Don't Allow" keeps the
+    installed version and says so. Renaming a running app is fine on macOS: what it has open stays
+    open. Nothing is carried over: a Mac app keeps its ROM folder outside itself.
+
+    Returns the old version's folder if it must outlive this process (see the end), else None.
+    """
+    root, old = build.root, old_folder(build)
+    _note(log, f'updating {root}')
+    try:
+        if old.exists() and not compat.is_link(old):
+            shutil.rmtree(old)
+        os.rename(root, old)
+        try:
+            os.rename(new_root, root)
+        except OSError:
+            os.rename(old, root)
+            raise
+    except OSError as exc:
+        _note(log, f'FAILED: {exc}; the installed version was kept')
+        raise OSError(f"Retro Pocket couldn't replace itself in the {root.parent.name} folder "
+                      f'({exc.strerror or exc}), so nothing changed. Moving it into Applications first may help.') from exc
+    try:
+        new_root.parent.rmdir()  # The staging folder, now empty
+    except OSError:
+        pass
+    _unquarantine(root)
+    _note(log, 'updated')
+    if '/AppTranslocation/' in Path(__file__).as_posix():
+        # This process still runs from the old version, through macOS's read-only mirror of it (see
+        # translocated_original): the helper removes it once the library has quit, with the same
+        # permission, or else the next start does (cleanup).
+        return old
+    shutil.rmtree(old, ignore_errors=True)
+    return None
+
+
+# macOS: the new version is in place already. Once the library has quit (at most two minutes on), open
+# it. Arguments: PID ROOT [OLD VERSION STILL IN USE]. That one ran from macOS's mirror of the app, which
+# macOS takes down a few seconds after the app quits; until then, opening the app opens the mirror.
+_REOPEN = r'''
+n=0
+while kill -0 "$1" 2>/dev/null && [ "$n" -lt 1200 ]; do n=$((n + 1)); sleep 0.1; done
+if [ -n "$3" ]; then
+  n=0
+  while /sbin/mount | grep -qF "$2 on " && [ "$n" -lt 300 ]; do n=$((n + 1)); sleep 0.1; done
+  rm -rf "$3"
+fi
+exec /usr/bin/open "$2"
+'''
+
 _SHELL = r'''#!/bin/sh
-# Retro Pocket update helper: swaps in the staged version once the library has quit.
+# Retro Pocket update helper (Linux): swaps in the staged version once the library has quit.
 # Arguments: PID ROOT NEW LOG KIND RELAUNCH [ITEM TO CARRY OVER ...]
 pid=$1 root=$2 new=$3 log=$4 kind=$5 relaunch=$6
 shift 6
 exec >>"$log" 2>&1
+finish() {  # Start whichever version is in place now (unless running unattended)
+  if [ "$relaunch" = 1 ] && [ -x "$root/RetroPocket.sh" ]; then exec "$root/RetroPocket.sh"; fi
+  exit "$1"
+}
 echo "$(date): updating $root"
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
@@ -299,23 +433,20 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 old="$(dirname "$root")/.$(basename "$root").old"
 rm -rf "$old"
-if ! mv "$root" "$old"; then echo "FAILED: could not move the installed version aside"; exit 1; fi
+if ! mv "$root" "$old"; then echo "FAILED: could not move the installed version aside"; finish 1; fi
 if ! mv "$new" "$root"; then
   mv "$old" "$root"
   echo "FAILED: could not put the new version in place; the installed version was kept"
-  exit 1
+  finish 1
 fi
 for item in "$@"; do
   if [ -e "$old/$item" ] || [ -L "$old/$item" ]; then rm -rf "$root/$item"; mv "$old/$item" "$root/$item"; fi
 done
 rmdir "$(dirname "$new")" 2>/dev/null
-if [ "$kind" = macos ]; then /usr/bin/xattr -dr com.apple.quarantine "$root" 2>/dev/null; fi
 if [ "$kind" = linux ]; then "$root/setup.sh" || echo "setup.sh failed: run it again by hand"; fi
 rm -rf "$old"
 echo "$(date): updated"
-if [ "$relaunch" = 1 ]; then
-  if [ "$kind" = macos ]; then exec /usr/bin/open "$root"; else exec "$root/RetroPocket.sh"; fi
-fi
+finish 0
 '''
 
 _POWERSHELL = r'''# Retro Pocket update helper: swaps in the staged version once the library has quit.
@@ -327,6 +458,12 @@ function Retry([scriptblock]$Step) {
   for ($i = 1; $i -le 60; $i++) { try { & $Step; return $true } catch { Start-Sleep -Milliseconds 500 } }
   return $false
 }
+function Start-Library {  # Whichever version is in place now (unless running unattended)
+  $python = Join-Path $Root 'python\pythonw.exe'
+  if ($Relaunch -and (Test-Path -LiteralPath $python)) {
+    Start-Process -FilePath $python -WorkingDirectory $Root -ArgumentList ('"' + (Join-Path $Root 'app.py') + '"')
+  }
+}
 try {
   Note "updating $Root"
   $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
@@ -334,11 +471,11 @@ try {
   $old = Join-Path (Split-Path $Root -Parent) ('.' + (Split-Path $Root -Leaf) + '.old')
   if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
   if (-not (Retry { Rename-Item -LiteralPath $Root -NewName (Split-Path $old -Leaf) })) {
-    Note 'FAILED: the installed version is still in use'; exit 1
+    Note 'FAILED: the installed version is still in use'; Start-Library; exit 1
   }
   if (-not (Retry { Move-Item -LiteralPath $New -Destination $Root })) {
     Rename-Item -LiteralPath $old -NewName (Split-Path $Root -Leaf)
-    Note 'FAILED: could not put the new version in place; the installed version was kept'; exit 1
+    Note 'FAILED: could not put the new version in place; the installed version was kept'; Start-Library; exit 1
   }
   foreach ($item in $Preserve) {
     $from = Join-Path $old $item
@@ -351,18 +488,23 @@ try {
   Remove-Item -LiteralPath (Split-Path $New -Parent) -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
   Note 'updated'
-  if ($Relaunch) {
-    Start-Process -FilePath (Join-Path $Root 'python\pythonw.exe') -WorkingDirectory $Root `
-      -ArgumentList ('"' + (Join-Path $Root 'app.py') + '"')
-  }
-} catch { Note "FAILED: $_"; exit 1 }
+  Start-Library
+} catch { Note "FAILED: $_"; try { Start-Library } catch {}; exit 1 }
 '''
 
 
-def apply(build, new_root: Path, log: Path, relaunch=True, pid=None) -> subprocess.Popen:
-    """Start the helper that installs ``new_root`` once process ``pid`` (this one) has exited."""
+def apply(build, new_root: Path, log: Path, relaunch=True, pid=None):
+    """Install ``new_root`` once process ``pid`` (this one) has exited, with a helper that outlives it;
+    returns the helper (None for an unattended Mac update, which is done on return)."""
     pid = pid or os.getpid()
     log.parent.mkdir(parents=True, exist_ok=True)
+    if build.kind == 'macos':
+        in_use = install_here(build, new_root, log)
+        if not relaunch:
+            return None
+        argv = ['/bin/sh', '-c', _REOPEN, 'retro-pocket-update', str(pid), str(build.root), str(in_use or '')]
+        return subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     helpers = Path(tempfile.mkdtemp(prefix='retro-pocket-update-'))
     if compat.WINDOWS:
         script = helpers / 'update.ps1'
@@ -493,6 +635,10 @@ class Updates:
             self.message, self.state = f'Update failed: {exc}', 'failed'
 
     def finish(self, relaunch=True):
-        """Hand over to the helper; the caller then quits."""
+        """Hand over to the helper; the caller then quits. An OSError means nothing changed."""
         self.pending_file.write_text(json.dumps({'version': self.release.version}), encoding='utf-8')
-        return apply(self.build, self.new_root, self.log_file, relaunch=relaunch)
+        try:
+            return apply(self.build, self.new_root, self.log_file, relaunch=relaunch)
+        except OSError:
+            self.pending_file.unlink(missing_ok=True)
+            raise

@@ -88,6 +88,22 @@ class InstallationTest(unittest.TestCase):
         (app / 'build-info.json').write_text(build_info('1.0.0', 'macos'))
         self.assertIsNone(updater.installation(app))
 
+    def test_a_mac_app_opened_from_the_download_updates_where_it_really_is(self):
+        """macOS runs such an app from a read-only mirror at a random path; the update goes to the original."""
+        name = 'Retro Pocket (Apple Silicon).app'
+        mirror = self.root / 'T' / 'AppTranslocation' / '2173CC93' / 'd' / name / 'Contents' / 'Resources' / 'app'
+        mirror.mkdir(parents=True)
+        (mirror / 'build-info.json').write_text(build_info('1.0.0', 'macos', 'Retro-Pocket-macOS-Apple-Silicon.zip'))
+        original = self.root / 'Downloads' / name
+        with patch('updater.translocated_original', return_value=original) as lookup:
+            self.assertEqual(updater.installation(mirror).root, original)
+        lookup.assert_called_once_with(mirror.parents[2])
+        with patch('updater.translocated_original', return_value=None):  # macOS didn't say: stay put
+            self.assertEqual(updater.installation(mirror).root, mirror.parents[2])
+
+    def test_other_folders_are_not_translocated(self):
+        self.assertIsNone(updater.translocated_original(self.root))
+
 
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
@@ -223,6 +239,79 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual((install / 'roms' / 'my game.gb').read_bytes(), b'game')  # Carried over
         self.assertFalse(updater.staging_folder(build).exists())
         self.assertFalse(updater.old_folder(build).exists())
+
+    @unittest.skipIf(support.WINDOWS, 'the sh helper')
+    def test_when_the_swap_fails_the_kept_version_starts_again(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        install = root / 'retro-pocket'
+        install.mkdir()
+        (install / 'app.py').write_text('old')
+        started = root / 'started'
+        (install / 'RetroPocket.sh').write_text(f'#!/bin/sh\necho again > "{started}"\n')
+        (install / 'RetroPocket.sh').chmod(0o755)
+        build = updater.Installation('1.0.0', 'linux', 'asset', 'x/y', install, ('roms',))
+        gone = subprocess.Popen([sys.executable, '-c', 'pass'])
+        gone.wait()
+        log = root / 'update.log'
+        updater.apply(build, root / 'missing' / 'retro-pocket', log, relaunch=True, pid=gone.pid)
+        deadline = time.monotonic() + 60
+        while not started.exists():
+            self.assertLess(time.monotonic(), deadline, log.read_text() if log.is_file() else 'no log')
+            time.sleep(0.1)
+        self.assertIn('the installed version was kept', log.read_text())
+        self.assertEqual((install / 'app.py').read_text(), 'old')
+
+
+class MacInstallTest(unittest.TestCase):
+    """A Mac app swaps itself before quitting (macOS may ask the person first; see install_here)."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        name = 'Retro Pocket (Apple Silicon).app'
+        self.install = self.root / name
+        (self.install / 'Contents').mkdir(parents=True)
+        (self.install / 'Contents' / 'app.py').write_text('old')
+        self.build = updater.Installation('1.0.0', 'macos', 'Retro-Pocket-macOS-Apple-Silicon.zip', 'x/y', self.install)
+        self.new_root = updater.staging_folder(self.build) / name
+        (self.new_root / 'Contents').mkdir(parents=True)
+        (self.new_root / 'Contents' / 'app.py').write_text('new')
+        self.log = self.root / 'data' / 'logs' / 'update.log'
+
+    def test_the_new_version_is_in_place_before_the_library_quits(self):
+        self.assertIsNone(updater.apply(self.build, self.new_root, self.log, relaunch=False))
+        self.assertEqual((self.install / 'Contents' / 'app.py').read_text(), 'new')
+        self.assertFalse(updater.staging_folder(self.build).exists())
+        self.assertFalse(updater.old_folder(self.build).exists())
+        self.assertIn('updated', self.log.read_text())
+
+    def test_a_refusal_changes_nothing_and_says_so(self):
+        (self.root / 'data').mkdir()
+        updates = updater.Updates(self.root / 'data', self.build, enabled=False)
+        updates.release = updater.Release('1.1.0', 'v1.1.0', self.build.asset, 'https://x', 5, '0' * 64, 'https://page')
+        updates.new_root = self.new_root
+        with patch('updater.os.rename', side_effect=PermissionError(1, 'Operation not permitted')), \
+                self.assertRaisesRegex(OSError, r"couldn't replace itself in the \S+ folder \(Operation not permitted\), "
+                                                r'so nothing changed'):
+            updates.finish(relaunch=True)
+        self.assertEqual((self.install / 'Contents' / 'app.py').read_text(), 'old')
+        self.assertTrue(self.new_root.is_dir())  # Still staged: the button can try again
+        self.assertFalse(updates.pending_file.exists())  # The next start has nothing to report
+        self.assertIn('FAILED', self.log.read_text())
+
+    def test_a_failed_second_move_puts_the_installed_version_back(self):
+        rename, calls = os.rename, []
+
+        def flaky(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError(28, 'No space left on device')
+            rename(source, target)
+
+        with patch('updater.os.rename', side_effect=flaky), self.assertRaises(OSError):
+            updater.apply(self.build, self.new_root, self.log, relaunch=False)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual((self.install / 'Contents' / 'app.py').read_text(), 'old')
+        self.assertFalse(updater.old_folder(self.build).exists())
 
 
 class UpdatesTest(unittest.TestCase):
