@@ -28,6 +28,8 @@ W, H = 840, 620
 OPENING = 'Opening emulator in a separate window…'
 LOADING = 'Loading your games…'
 PLAYING_AFTER = 4  # Seconds; a 3DS game takes a few seconds to check before its window opens.
+NOTICE_SECONDS = 12  # How long "Update to … available!" stays up; the button at the bottom stays after
+NOTICE_BOTTOM = 566  # Just above the bottom row of buttons
 
 # Cover grid (left card) and details (right card), in logical pixels.
 GRID_CARD = pg.Rect(28, 112, 520, 460)
@@ -115,6 +117,8 @@ class App:
                                        enabled=check_updates)
         self.updates.start()
         self.update_state = self.updates.state
+        self.notice_until = None  # When the update notice goes (None: not shown yet; it shows once a run)
+        self.install_when_ready = False  # Asked to update: install as soon as the download is ready
         if self.updates.message and not self.scanning:
             self.status = self.updates.message
 
@@ -364,6 +368,7 @@ class App:
         self.actions.clear()
         self.draw_library()
         # Buttons along the bottom, right-aligned; the status line takes the rest.
+        notice = self.notice_showing()
         buttons = []
         if self.session is not None:
             buttons.append(('Confirm force close' if self.confirm_force else 'Force close', self.force_close, False))
@@ -371,7 +376,7 @@ class App:
             if self.last_log:
                 buttons.append(('Copy log path', self.copy_log, False))
             label = self.update_label()
-            if label:
+            if label and not notice:  # The notice offers it first; the button stays after
                 buttons.append((label, self.update_action, True))
         right = W - 27
         for label, callback, primary in buttons:
@@ -379,6 +384,36 @@ class App:
             self.action(label, (right - width, 576, width, 38), callback, primary=primary)
             right -= width + 8
         self.text(self.status, 28, 589, size=20, color=ACCENT, width=right - 28 - (4 if buttons else 0))
+        if notice:
+            self.draw_update_notice()
+
+    def notice_showing(self):
+        return (self.notice_until is not None and time.monotonic() < self.notice_until
+                and self.updates.state == 'available' and self.online is None)
+
+    def draw_update_notice(self):
+        """A card above the bottom right: clicking it updates; its × (or time) puts it away."""
+        title = f'Update to {self.updates.release.version} available!'
+        hint = 'Click to update now. Retro Pocket restarts by itself.'
+        width = max(self.fonts[23].size(title)[0], self.fonts[20].size(hint)[0]) + 16 + 46
+        card = pg.Rect(0, 0, width, 56)
+        card.bottomright = (W - 27, NOTICE_BOTTOM)
+        self.box(card.move(0, 3), '#0b0f14', radius=12)  # Shadow
+        self.box(card, ACCENT, radius=12)
+        self.screen.blit(render_text(self.fonts[23], title, DARK), (card.x + 16, card.y + 9))
+        self.screen.blit(render_text(self.fonts[20], hint, DARK), (card.x + 16, card.y + 32))
+        close = pg.Rect(0, 0, 24, 24)
+        close.center = (card.right - 22, card.centery)
+        pg.draw.circle(self.screen, DARK, close.center, 12, 2)
+        for sign in (-1, 1):
+            pg.draw.line(self.screen, DARK, (close.centerx - 4, close.centery - 4 * sign),
+                         (close.centerx + 4, close.centery + 4 * sign), 2)
+        # On top of the grid and details, so checked before them (the × before the card).
+        self.actions = {'notice:close': (close.inflate(10, 10), self.dismiss_notice),
+                        'notice': (card, self.update_action), **self.actions}
+
+    def dismiss_notice(self):
+        self.notice_until = 0.0
 
     def present(self):
         """Show the logical screen in the window, scaled to fit."""
@@ -576,17 +611,21 @@ class App:
     # ----- Updates -------------------------------------------------------------
 
     def update_label(self):
+        """The update button: there while an update is out, until it installs."""
         updates = self.updates
-        if updates.state == 'available':
-            return f'Update to {updates.release.version}'
+        if updates.state in ('available', 'failed') and updates.release is not None:
+            return f'Update to {updates.release.version}'  # After a failed download: try again
         if updates.state == 'ready':
-            return 'Restart to update'
+            return 'Restart to update'  # Only while a game runs, or after macOS said no
         return None
 
     def update_action(self):
+        """The notice or the button: download, check and install the update, then restart."""
         updates = self.updates
-        if updates.state == 'available':
+        self.notice_until = 0.0  # Done with the notice
+        if updates.state in ('available', 'failed'):
             if updates.can_install():
+                self.install_when_ready = True
                 updates.install()
                 self.status = f'Downloading Retro Pocket {updates.release.version}…'
             else:  # A read-only place (such as a system folder): the download page instead.
@@ -595,32 +634,46 @@ class App:
                 self.status = (f"This copy can't update itself where it is. Retro Pocket "
                                f'{updates.release.version} is on its release page.')
         elif updates.state == 'ready':
-            if self.session is not None:
-                self.status = 'Close the game first, then restart to update.'
-                return
-            self.status = f'Installing Retro Pocket {updates.release.version}…'
-            self.draw()  # A Mac app in Downloads waits here while macOS asks to let it replace itself
-            try:
-                updates.finish(relaunch=True)
-            except OSError as exc:
-                self.status = f"The update didn't install: {exc}"
-                return
-            self.running = False  # The helper installs the update once this window has closed.
+            self.install_update()
+
+    def install_update(self):
+        """Put the downloaded update in place and restart into it."""
+        updates = self.updates
+        self.install_when_ready = False
+        if self.session is not None:
+            self.status = 'Close the game first, then restart to update.'
+            return
+        self.close_online()
+        self.status = f'Installing Retro Pocket {updates.release.version}… It restarts by itself.'
+        self.draw()  # A Mac app in Downloads waits here while macOS asks to let it replace itself
+        try:
+            updates.finish(relaunch=True)
+        except OSError as exc:
+            self.status = f"The update didn't install: {exc}"
+            return
+        self.running = False  # The helper installs the update once this window has closed.
 
     def follow_updates(self):
-        """Show update progress in the status line as it changes."""
+        """Offer a newer release once, show progress, and install when the download is ready."""
         updates = self.updates
         state = updates.state
+        if (state == 'available' and self.notice_until is None and self.launch is None
+                and self.online is None):
+            self.notice_until = time.monotonic() + NOTICE_SECONDS
         if state == 'downloading':
             self.status = f'Downloading Retro Pocket {updates.release.version}… {int(updates.progress * 100)}%'
         elif state != self.update_state:
-            if state == 'ready':
+            if state == 'ready' and self.session is not None:
+                self.status = f'Retro Pocket {updates.release.version} is ready: it installs when you close the game.'
+            elif state == 'ready' and self.online is not None:
+                self.status = f'Retro Pocket {updates.release.version} is ready: it installs when you leave online play.'
+            elif state == 'ready' and not self.install_when_ready:
                 self.status = f'Retro Pocket {updates.release.version} is ready: restart to finish updating.'
             elif state == 'failed':
                 self.status = updates.message
-            elif state == 'available' and not self.status:
-                self.status = f'Retro Pocket {updates.release.version} is available.'
         self.update_state = state
+        if state == 'ready' and self.install_when_ready and self.session is None and self.online is None:
+            self.install_update()
 
     def set_category(self, name):
         """Show one category; an active search filter carries over."""

@@ -364,27 +364,95 @@ class UpdatesTest(unittest.TestCase):
         self.assertFalse(updates.pending_file.exists())
 
 
-class LibraryButtonTest(unittest.TestCase):
-    def test_update_button_downloads_then_restarts(self):
+class LibraryNoticeTest(unittest.TestCase):
+    """"Update to … available!" in the library: one click updates; it goes, and a button stays."""
+
+    def setUp(self):
         os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+        import gc
         import pygame
         from app import App
 
+        gc.collect()  # As in test_app: windows from earlier tests go first, not under this one
+        self.pg = pygame
         game = {'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998, 'unavailable': 'x'}
-        app = App(type('Catalogue', (), {'games': [game]})())
+        self.app = App(type('Catalogue', (), {'games': [game]})())
         self.addCleanup(pygame.quit)
         release = updater.Release('1.1.0', 'v1.1.0', 'a.zip', 'https://x', 5, '0' * 64, 'https://page')
-        app.updates.release, app.updates.state = release, 'available'
+        self.app.updates.release, self.app.updates.state = release, 'available'
+        self.app.update()  # The check found it: the notice comes up
+        self.app.draw()
+
+    def click(self, name):
+        rect = self.app.actions[name][0]
+        self.app.event(self.pg.event.Event(self.pg.MOUSEBUTTONDOWN, button=1, pos=rect.center))
+        self.app.draw()
+
+    def install_patched(self):
+        updates = self.app.updates
+        return patch.object(updates, 'can_install', return_value=True), patch.object(updates, 'install')
+
+    def test_one_click_downloads_installs_and_restarts(self):
+        app = self.app
+        self.assertIn('notice', app.actions)
+        self.assertNotIn('Update to 1.1.0', app.actions)  # The button waits until the notice has gone
+        can_install, install = self.install_patched()
+        with can_install, install as started:
+            self.click('notice')
+        started.assert_called_once()
+        self.assertIn('Downloading Retro Pocket 1.1.0', app.status)
+        self.assertNotIn('notice', app.actions)
+        app.updates.state = 'downloading'
+        app.update()
+        app.updates.state = 'ready'  # Downloaded and checked: no second click
+        with patch.object(app.updates, 'finish') as finish:
+            app.update()
+        finish.assert_called_once_with(relaunch=True)
+        self.assertFalse(app.running)  # The window closes; the new version opens
+
+    def test_the_notice_goes_by_itself_and_the_button_stays(self):
+        app = self.app
+        app.notice_until = time.monotonic() - 1  # Its time is up
         app.draw()
-        self.assertIn('Update to 1.1.0', app.actions)
-        with patch.object(app.updates, 'can_install', return_value=True), patch.object(app.updates, 'install') as install:
-            app.actions['Update to 1.1.0'][1]()
-        install.assert_called_once()
+        self.assertNotIn('notice', app.actions)
+        can_install, install = self.install_patched()
+        with can_install, install as started:
+            self.click('Update to 1.1.0')
+        started.assert_called_once()
+        self.assertTrue(app.install_when_ready)
+
+    def test_its_close_button_puts_it_away_without_updating(self):
+        can_install, install = self.install_patched()
+        with can_install, install as started:
+            self.click('notice:close')
+        started.assert_not_called()
+        self.assertNotIn('notice', self.app.actions)
+        self.assertIn('Update to 1.1.0', self.app.actions)
+        self.app.update()
+        self.app.draw()
+        self.assertNotIn('notice', self.app.actions)  # Once a run
+
+    def test_a_running_game_finishes_first(self):
+        app = self.app
+        app.install_when_ready = True
+        app.session = type('Session', (), {'process': type('Process', (), {'poll': lambda self: None})(), 'log': None})()
         app.updates.state = 'ready'
+        with patch.object(app.updates, 'finish') as finish:
+            app.update()
+            finish.assert_not_called()
+            self.assertIn('installs when you close the game', app.status)
+            app.session = None  # The game was closed
+            app.update()
+        finish.assert_called_once_with(relaunch=True)
+
+    def test_a_failed_download_can_be_tried_again(self):
+        app = self.app
+        app.notice_until = 0.0
+        app.updates.state, app.updates.message = 'failed', 'Update failed: offline'
         app.update()
         app.draw()
-        self.assertIn('ready', app.status)
-        with patch.object(app.updates, 'finish') as finish:
-            app.actions['Restart to update'][1]()
-        finish.assert_called_once_with(relaunch=True)
-        self.assertFalse(app.running)  # The window closes; the helper installs the update
+        self.assertEqual(app.status, 'Update failed: offline')
+        can_install, install = self.install_patched()
+        with can_install, install as started:
+            self.click('Update to 1.1.0')
+        started.assert_called_once()

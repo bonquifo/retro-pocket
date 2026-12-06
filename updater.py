@@ -612,9 +612,9 @@ class Updates:
         return self.release is not None and can_replace(self.build)
 
     def install(self):
-        """Download and stage the update in the background."""
+        """Download and stage the update in the background (again, after a failure)."""
         with self._lock:
-            if self.state != 'available':
+            if self.state not in ('available', 'failed') or self.release is None:
                 return
             self.state, self.progress = 'downloading', 0.0
         threading.Thread(target=self._install, name='update-download', daemon=True).start()
