@@ -247,7 +247,7 @@ def add_emulators(out: Archive, platform: str, base: str):
             print(f'  {name}: unpinned nightly build, SHA-256 {digest}')
         found = False
         if package.kind != 'zip':  # 7-Zip, disk image or single program: unpack once, then add the files
-            unpacked = CACHE / 'unpacked' / f'{name}-{(package.sha256 or digest)[:16]}'
+            unpacked = CACHE / 'unpacked' / f'{name}-{emulators.installed_id(package, digest)[:16]}'
             if not (unpacked / package.check).is_file():
                 if unpacked.exists():
                     import shutil
@@ -267,7 +267,7 @@ def add_emulators(out: Archive, platform: str, base: str):
                 out.file(target, data, mode)
             if not found:
                 raise ValueError(f'{name}: the archive has no {package.check}')
-            out.file(f'{base}/{name}/{emulators.MARKER}', (package.sha256 or digest).encode())
+            out.file(f'{base}/{name}/{emulators.MARKER}', emulators.installed_id(package, digest).encode())
             continue
         with zipfile.ZipFile(archive_path) as archive:
             for entry in emulators.entries(archive):

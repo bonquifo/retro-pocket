@@ -233,8 +233,7 @@ class TestRoom(unittest.TestCase):
                 members = sorted(room.hub.members.values(), key=lambda m: m['id'])
                 self.assertEqual({m['cpu'] for m in members}, {lobby.processor()})  # Each one says what it has
                 for member, cpu in zip(members, processors):
-                    # Apple Silicon Macs and PCs (Intel Macs: test_n64_keeps_the_most_players_in_step_with_the_host)
-                    member['cpu'], member['system'] = cpu, 'Darwin' if cpu == 'arm64' else 'Linux'
+                    member['cpu'] = cpu
             settings = room.start()
             room.hub.close()
             self.assertEqual(len({tuple(sorted((s.get('options') or {}).items())) for s in settings}), 1)
@@ -246,27 +245,6 @@ class TestRoom(unittest.TestCase):
         self.assertEqual(options(n64, ['x86_64', 'x86_64', 'arm64']), interpreter)
         self.assertEqual(options(n64, ['arm64', '']), interpreter)        # A player that doesn't say
         self.assertIsNone(options(SNES, ['x86_64', 'arm64']))             # Snes9x plays the same on both
-
-    def test_n64_keeps_the_most_players_in_step_with_the_host(self):
-        """Intel Macs' interpreter differs from everyone else's; their recompiler is everyone else's on x86."""
-        def options(*players):
-            members = [dict(zip(('cpu', 'system'), player.split('/'))) for player in players]
-            return lobby.mixed_processor_options('N64', members)
-        interpreter = {'parallel-n64-cpucore': 'cached_interpreter'}
-        windows, linux, intel_mac, apple = 'x86_64/Windows', 'x86_64/Linux', 'x86_64/Darwin', 'arm64/Darwin'
-        self.assertIsNone(options(intel_mac, windows, linux))                   # All on the recompiler
-        self.assertEqual(options(windows, linux, apple), interpreter)
-        self.assertEqual(options(apple, windows, intel_mac), interpreter)       # Only the Intel Mac drifts
-        self.assertIsNone(options(intel_mac, apple, windows))                   # Only the Apple one does
-        self.assertIsNone(options(windows, apple, intel_mac))                   # One either way: the faster
-        self.assertEqual(options(apple, 'x86_64'), interpreter)                 # An older copy doesn't say
-        self.assertIsNone(options(apple, apple))
-        self.assertIsNone(lobby.mixed_processor_options('SNES', [{'cpu': 'x86_64'}, {'cpu': 'arm64'}]))
-
-    def test_members_say_their_system(self):
-        room = Room(self, SNES)
-        with room.hub.lock:
-            self.assertEqual({m['system'] for m in room.hub.members.values()}, {lobby.operating_system()})
 
     def test_processor_names(self):
         for machine, expected in (('AMD64', 'x86_64'), ('x86_64', 'x86_64'), ('arm64', 'arm64'),

@@ -1,4 +1,5 @@
 """The emulator installer's archive handling and the macOS app build's checks, with synthetic files."""
+import contextlib
 import io
 from pathlib import Path
 import stat
@@ -6,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
@@ -105,7 +107,12 @@ class ArchiveTest(unittest.TestCase):
         for platform, packages in install_emulators.PLATFORMS.items():
             for name, package in packages.items():
                 with self.subTest(platform=platform, package=name):
-                    if name in install_emulators.CORES:
+                    if package.kind == 'source':  # Built here from pinned source: SourceBuildTest
+                        self.assertEqual((platform, name), ('macos-x86_64', 'parallel_n64'))
+                        self.assertRegex(package.sha256, '^[0-9a-f]{64}$')
+                        self.assertIn(install_emulators.PARALLEL_N64_COMMIT, package.url)
+                        self.assertTrue(package.fallback.url.startswith(install_emulators.BUILDBOT))
+                    elif name in install_emulators.CORES:
                         self.assertIsNone(package.sha256)  # Nightly only: checked by architecture instead
                         self.assertIsNotNone(package.arch)
                         self.assertTrue(package.url.startswith(install_emulators.BUILDBOT))
@@ -136,6 +143,94 @@ class ArchiveTest(unittest.TestCase):
         (folder / 'Dolphin-x64' / 'Dolphin.exe').write_bytes(b'MZ')
         install_emulators._lift_single_folder(folder)
         self.assertTrue((folder / 'Dolphin.exe').is_file() and (folder / 'Sys').is_dir())
+
+
+def tar_gz(path, folder, files):
+    with tarfile.open(path, 'w:gz') as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f'{folder}/{name}')
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+class SourceBuildTest(unittest.TestCase):
+    """ParaLLEl N64 for Intel Macs, built from its pinned source (nasm's and the core's builds stood in for)."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(install_emulators, 'BUILT', self.tmp / 'cache' / 'built'))
+        self.enterContext(mock.patch.object(install_emulators, 'EMULATORS', self.tmp / 'emulators'))
+        nasm = tar_gz(self.tmp / 'nasm.tar.gz', 'nasm-2.16.03', {'configure': b'#!/bin/sh\n'})
+        self.enterContext(mock.patch.object(install_emulators, 'cached', lambda *args: (nasm, 'nasm')))
+        commit = install_emulators.PARALLEL_N64_COMMIT
+        self.source = tar_gz(self.tmp / 'source.tar.gz', f'parallel-n64-{commit}', {'Makefile': b''})
+        self.commands = []
+        self.enterContext(mock.patch.object(install_emulators, '_run', self.run_command))
+        self.tools = self.enterContext(mock.patch.object(install_emulators, 'developer_tools', return_value=True))
+        self.machine = self.enterContext(mock.patch.object(install_emulators.platform, 'machine',
+                                                           return_value='x86_64'))
+        self.package = install_emulators.PLATFORMS['macos-x86_64']['parallel_n64']
+
+    def run_command(self, command, cwd, what):
+        self.commands.append(command)
+        if 'platform=osx' in command:
+            (Path(cwd) / install_emulators.PARALLEL_N64_LIBRARY).write_bytes(macho(X86_64))
+
+    def test_built_with_exact_floating_point_and_kept(self):
+        install_emulators.unpack(self.source, self.package, self.tmp / 'one')
+        configure, make_nasm, make = self.commands
+        self.assertEqual((configure, make_nasm[-1]), (['./configure'], 'nasm'))
+        self.assertIn('CPUOPTS=-O3 -DNDEBUG -flto -ffp-contract=off', make)
+        self.assertFalse([arg for arg in make if 'Ofast' in arg])
+        self.assertIn(f"MINVERSION=-mmacosx-version-min={build_macos.TARGETS['x86_64'].minimum}", make)
+        self.assertTrue([arg for arg in make if arg.startswith('NASM=') and arg.endswith('nasm')])
+        self.assertFalse([arg for arg in make if arg.startswith('CROSS_COMPILE')])
+        library = self.tmp / 'one' / self.package.check
+        self.assertEqual(install_emulators.architectures(library), {'x86_64'})
+        self.tools.return_value = False  # The next setup or app build uses the kept build
+        install_emulators.unpack(self.source, self.package, self.tmp / 'two')
+        self.assertEqual(len(self.commands), 3)
+        self.assertEqual((self.tmp / 'two' / self.package.check).read_bytes(), library.read_bytes())
+
+    def test_apple_silicon_builds_it_for_intel_macs(self):
+        self.machine.return_value = 'arm64'
+        with mock.patch.object(install_emulators.subprocess, 'run', return_value=mock.Mock(stdout='/sdk\n')):
+            install_emulators.unpack(self.source, self.package, self.tmp / 'one')
+        self.assertIn('CROSS_COMPILE=1', self.commands[-1])
+        self.assertIn('LIBRETRO_APPLE_PLATFORM=x86_64-apple-macos10.15', self.commands[-1])
+        self.assertIn('LIBRETRO_APPLE_ISYSROOT=/sdk', self.commands[-1])
+
+    def test_without_the_tools_setup_installs_the_buildbot_build_until_it_can_build(self):
+        self.tools.return_value = False
+        with self.assertRaisesRegex(ValueError, 'xcode-select --install'):  # An app build stops here
+            install_emulators.unpack(self.source, self.package, self.tmp / 'one')
+        buildbot = macho(X86_64) + b'buildbot'
+
+        def download(url, size, target, sha256=None):
+            if url.startswith(install_emulators.BUILDBOT):
+                with zipfile.ZipFile(target, 'w') as archive:
+                    archive.writestr(self.package.check, buildbot)
+                return 'b' * 64
+            target.write_bytes(self.source.read_bytes())
+            return sha256
+
+        def install():
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said:
+                folder = install_emulators.install('parallel_n64', self.package)
+            return (folder / self.package.check).read_bytes(), (folder / install_emulators.MARKER).read_text(), said
+        self.enterContext(mock.patch.object(install_emulators, 'download', download))
+        library, marker, said = install()
+        self.assertEqual((library, marker), (buildbot, 'b' * 64))
+        self.assertIn("buildbot's build", said.getvalue())
+        self.tools.return_value = True  # Installed later: the next setup builds it
+        library, marker, _ = install()
+        self.assertEqual((library, marker), (macho(X86_64), install_emulators.PARALLEL_N64_RECIPE))
+        self.assertEqual(len(self.commands), 3)
+        install()
+        self.tools.return_value = False  # Gone again: the build stays
+        self.assertEqual(install()[:2], (macho(X86_64), install_emulators.PARALLEL_N64_RECIPE))
+        self.assertEqual(len(self.commands), 3)
 
 
 class MacBuildCheckTest(unittest.TestCase):

@@ -53,7 +53,10 @@ class Package:
     size: int | None
     check: str          # The program or library, relative to the package folder
     arch: str | None = None  # The architecture check's library must contain
-    kind: str = 'zip'   # zip, 7z, dmg, or file (the download is the program itself, such as an AppImage)
+    kind: str = 'zip'   # zip, 7z, dmg, file (the download is the program itself, such as an AppImage),
+    #                     or source (pinned source code, built here: build_parallel_n64)
+    fallback: 'Package | None' = None  # Installed instead when this computer can't build the source
+    built: str | None = None  # Source: a SHA-256 of what's built and how, which names the install (installed_id)
 
 
 # libretro cores from the buildbot: name -> what it plays.
@@ -77,6 +80,42 @@ def _cores(platform):
     folder, suffix, arch = _CORE_PATHS[platform]
     return {name: Package(what, f'{BUILDBOT}/{folder}/latest/{name}_libretro.{suffix}.zip', None, None,
                           f'{name}_libretro.{suffix}', arch) for name, what in CORES.items()}
+
+
+# ParaLLEl N64 for Intel Macs is built here from a pinned commit. The buildbot's Intel Mac build
+# (-Ofast, with its compiler's idea of fast floating point) plays N64 games a little differently
+# from every other build, so in online rooms Intel Macs drifted from Apple Silicon Macs and PCs.
+# Built from the same source with exact floating point, it plays them the same as the Windows,
+# Linux and Apple Silicon builds. (The newest commits don't build on macOS: this one is the
+# buildbot's own Mac build of 2026-12-03.) Its recompiler needs nasm, also built here from its
+# release source. Building needs Xcode's command line tools (`xcode-select --install`); without
+# them setup installs the buildbot's build, and Retro Pocket's own builds refuse to build.
+PARALLEL_N64_COMMIT = 'd5b5819be86e1cb25622672730bf2105ae7a6f73'
+PARALLEL_N64_LIBRARY = 'parallel_n64_libretro.dylib'
+PARALLEL_N64_MAKE = [
+    'platform=osx', 'ARCH=x86_64', 'arch=intel',
+    'CPUOPTS=-O3 -DNDEBUG -flto -ffp-contract=off',  # Exact floating point: not the Makefile's -Ofast
+    'MINVERSION=-mmacosx-version-min=10.15',          # As the Intel app (build_macos.py)
+    f'GIT_VERSION=" {PARALLEL_N64_COMMIT[:7]}"',      # Its version, as the buildbot's says it
+]
+NASM = ('https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz', 1032388,
+        '1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148')  # As Debian's nasm_2.16.03.orig
+PARALLEL_N64_RECIPE = hashlib.sha256('\n'.join([PARALLEL_N64_COMMIT, *PARALLEL_N64_MAKE, NASM[2]]).encode()).hexdigest()
+BUILT = ROOT / 'build' / 'cache' / 'built'  # Built programs, kept for the next setup or build
+
+
+def _parallel_n64_intel():
+    return Package(
+        'ParaLLEl N64 libretro core (Nintendo 64 online play), built here from source',
+        f'{GITHUB}/libretro/parallel-n64/archive/{PARALLEL_N64_COMMIT}.tar.gz',
+        'b432f7025f8bd4121b69450545b047bb819d7e2d69bc9c80c7f6c8a5f12e9bc6', 7848364,
+        PARALLEL_N64_LIBRARY, 'x86_64', kind='source', fallback=_cores('macos-x86_64')['parallel_n64'],
+        built=PARALLEL_N64_RECIPE)
+
+
+def installed_id(package, digest=None):
+    """What names an installed package (its marker): how a source package was built, else the archive's SHA-256."""
+    return package.built or package.sha256 or digest
 
 
 def _mgba(url, check, arch):  # Kept for --mgba-core and older callers
@@ -149,6 +188,7 @@ _MACOS_ARM64 = {
 }
 _MACOS_X86_64 = {
     **_cores('macos-x86_64'),
+    'parallel_n64': _parallel_n64_intel(),
     **_MACOS_SHARED,
     'azahar': Package(
         'Azahar 2127.0.1 (Nintendo 3DS, macOS 13.4 or later)', _AZAHAR_MACOS.format('x86_64'),
@@ -413,9 +453,77 @@ def extract_dmg(archive_path: Path, target: Path):
     _check_inside(target)
 
 
+def developer_tools():
+    """Whether Xcode's command line tools are here (asked without the dialog that offers them)."""
+    if sys.platform != 'darwin':
+        return False
+    try:
+        return subprocess.run(['xcode-select', '-p'], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _untar(archive_path: Path, target: Path):
+    """A source archive's single top-level folder, unpacked under ``target``."""
+    import tarfile
+    with tarfile.open(archive_path) as archive:
+        archive.extractall(target, filter='data')  # No links or paths that leave ``target``
+    folders = [path for path in target.iterdir() if path.is_dir()]
+    if len(folders) != 1:
+        raise ValueError(f'{archive_path.name} holds no single source folder')
+    return folders[0]
+
+
+def _run(command, cwd, what):
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=3600)
+    if result.returncode:
+        raise ValueError(f'{what} failed: {(result.stderr or result.stdout).strip()[-2000:]}')
+
+
+def build_parallel_n64(archive_path: Path, target: Path):
+    """ParaLLEl N64 for Intel Macs, built from its pinned source archive into the new folder ``target``
+    (see PARALLEL_N64_COMMIT). The result is kept in build/cache/built for the next time."""
+    kept = BUILT / f'parallel_n64-x86_64-{PARALLEL_N64_RECIPE[:16]}' / PARALLEL_N64_LIBRARY
+    if not kept.is_file():
+        if not developer_tools():
+            raise ValueError("building ParaLLEl N64 for Intel Macs needs Xcode's command line tools "
+                             '(xcode-select --install)')
+        BUILT.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.parallel_n64-', dir=BUILT) as work:
+            work = Path(work)
+            nasm_archive, _ = cached(*NASM, BUILT.parent)
+            nasm = _untar(nasm_archive, work / 'nasm')
+            print('parallel_n64: building nasm (the recompiler\'s assembler)')
+            _run(['./configure'], nasm, 'configuring nasm')
+            _run(['make', f'-j{os.cpu_count() or 2}', 'nasm'], nasm, 'building nasm')
+            source = _untar(archive_path, work / 'source')
+            command = ['make', f'-j{os.cpu_count() or 2}', *PARALLEL_N64_MAKE, f'NASM={nasm / "nasm"}']
+            if platform.machine().lower() == 'arm64':  # On Apple Silicon: built for Intel all the same
+                sdk = subprocess.run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], capture_output=True,
+                                     text=True, timeout=60).stdout.strip()
+                command += ['CROSS_COMPILE=1', 'LIBRETRO_APPLE_PLATFORM=x86_64-apple-macos10.15',
+                            f'LIBRETRO_APPLE_ISYSROOT={sdk}']
+            print(f'parallel_n64: building commit {PARALLEL_N64_COMMIT[:7]} (a few minutes)')
+            _run(command, source, 'building ParaLLEl N64')
+            library = source / PARALLEL_N64_LIBRARY
+            if 'x86_64' not in architectures(library):
+                raise ValueError(f'the built {PARALLEL_N64_LIBRARY} is not for Intel Macs')
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            partial = kept.with_name(kept.name + '.part')
+            shutil.copyfile(library, partial)
+            os.replace(partial, kept)
+    target.mkdir(parents=True)
+    shutil.copyfile(kept, target / PARALLEL_N64_LIBRARY)
+    (target / PARALLEL_N64_LIBRARY).chmod(0o755)
+
+
 def unpack(archive_path: Path, package: Package, target: Path):
     """Unpack a downloaded package into the new folder ``target``."""
-    if package.kind == 'zip':
+    if package.kind == 'source':
+        if package.check != PARALLEL_N64_LIBRARY:
+            raise ValueError(f'no way to build {package.check} from source')
+        build_parallel_n64(archive_path, target)
+    elif package.kind == 'zip':
         extract(archive_path, target)
     elif package.kind == '7z':
         extract_7z(archive_path, target)
@@ -480,10 +588,14 @@ def header_architectures(header: bytes):
 # ----- Installing ------------------------------------------------------------
 
 def install(name, package, force=False):
+    if package.kind == 'source' and package.fallback is not None and not developer_tools():
+        print(f"{name}: Xcode's command line tools aren't installed (xcode-select --install), so this is the "
+              f"buildbot's build: online, its Nintendo 64 games drift from other computers'", file=sys.stderr)
+        package = package.fallback
     target = EMULATORS / name
     marker = target / MARKER
     if not force and marker.is_file() and (target / package.check).is_file() and (
-            package.sha256 is None or marker.read_text(encoding='ascii').strip() == package.sha256):
+            package.sha256 is None or marker.read_text(encoding='ascii').strip() == installed_id(package)):
         update = ' (--force downloads the current build)' if package.sha256 is None else ''
         print(f'{name}: already installed ({package.what}){update}')
         return target
@@ -500,7 +612,7 @@ def install(name, package, force=False):
             raise ValueError(f'{name}: the archive has no {package.check}')
         if package.arch and package.arch not in architectures(program):
             raise ValueError(f'{name}: {package.check} is not built for {package.arch}')
-        (unpacked / MARKER).write_text(package.sha256 or digest, encoding='ascii')
+        (unpacked / MARKER).write_text(installed_id(package, digest), encoding='ascii')
         replace(unpacked, target)
     if not package.sha256:
         print(f'{name}: SHA-256 of the archive is {digest} (unpinned nightly build)')

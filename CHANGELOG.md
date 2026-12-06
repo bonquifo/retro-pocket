@@ -15,9 +15,9 @@ terms. A release can't be published without its part here.
 ### Improved
 - The Legend of Zelda: Breath of the Wild shows its Switch box art in the library, like the other games.
 - Joining a room tries again for a few seconds if the first try doesn't get through.
-- Nintendo 64 rooms with both an Intel Mac and a newer Mac keep more players' games in step with the host's.
 ### Fixed
 - When the host's computer leaves a game, everyone else sees a plain message instead of a technical one.
+- Nintendo 64 games played online on an Intel Mac stay in step with everyone else's, instead of drifting and catching up with the host's every few seconds.
 
 ## v1.4.0: A new library
 ### New

@@ -229,6 +229,23 @@ def main(argv=None):
         return f'{path}: {frame[0]}x{frame[1]} frames'
     checks.run('mGBA core', mgba)
 
+    def n64_online():
+        # Intel Macs' ParaLLEl N64 is built from source (install_emulators.PARALLEL_N64_COMMIT): the
+        # buildbot's plays online games a little differently from every other computer's.
+        import compat
+        from core import locate_core
+        from install_emulators import MARKER, PARALLEL_N64_COMMIT, PARALLEL_N64_RECIPE, architectures
+        path = Path(locate_core(name='parallel_n64'))
+        if args.arch not in architectures(path):
+            raise RuntimeError(f'{path} is built for {sorted(architectures(path))}')
+        if not (compat.MACOS and args.arch == 'x86_64'):
+            return f'{path}'
+        marker = path.parent / MARKER
+        if not marker.is_file() or marker.read_text(encoding='ascii').strip() != PARALLEL_N64_RECIPE:
+            raise RuntimeError(f'{path} is not the one built from source: Intel Macs would drift online')
+        return f'{path}: built from commit {PARALLEL_N64_COMMIT[:7]}'
+    checks.run('N64 online core', n64_online)
+
     programs = {}
     for system, module in (('ds', 'ds'), ('n64', 'n64'), ('3ds', 'azahar_backend')):
         def find(system=system, module=module):

@@ -79,9 +79,8 @@ TUNNEL_PORTS = {mode: ports[0] for mode, ports in netguard.HOST_PORTS.items()}
 MAX_MEMBERS = 8
 # ParaLLEl N64's recompiler writes different machine code for Apple Silicon (ARM) and other (x86)
 # processors, and their games drift apart; its cached interpreter plays the same on both, at about half
-# the speed, except on Intel Macs: their build of the core does its sums a little differently there. A
-# room with both kinds of computer plays N64 the way that keeps the most players in step with the host
-# (mixed_processor_options).
+# the speed (on Intel Macs too: their core is built from source, see install_emulators.py). A room with
+# both kinds of computer plays N64 that way.
 MIXED_PROCESSOR_OPTIONS = {'N64': {'parallel-n64-cpucore': 'cached_interpreter'}}
 PORT_TRIES = 10  # The room's port is DEFAULT_PORT or one of the next nine (netguard.ROOM_PORTS)
 GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room learns of a member's game
@@ -97,31 +96,6 @@ def processor():
     """This computer's kind of processor, as a room compares them: 'arm64', 'x86_64' or what Python says."""
     machine = platform.machine().lower()
     return {'aarch64': 'arm64', 'amd64': 'x86_64', 'x64': 'x86_64'}.get(machine, machine)
-
-
-def operating_system():
-    """This computer's system, as a room compares them: 'Windows', 'Linux', 'Darwin' (macOS) or what Python says."""
-    return platform.system()[:16]
-
-
-def mixed_processor_options(platform_name, players):
-    """The core options a room's game plays with, so the most players play it the same as the host (the
-    first of ``players``), or None for the core's own. The recompiler differs between ARM and x86, the
-    interpreter on Intel Macs; on a tie, the recompiler, twice as fast. A player that doesn't say what it
-    has plays its own way."""
-    mixed = MIXED_PROCESSOR_OPTIONS.get(platform_name)
-    if not mixed or len({m.get('cpu') for m in players}) < 2:
-        return None
-
-    def recompiled(member):
-        return member.get('cpu') or object()
-
-    def interpreted(member):
-        return member.get('cpu') == 'x86_64' and member.get('system') == 'Darwin'
-
-    def out_of_step(kind):
-        return sum(kind(member) != kind(players[0]) for member in players[1:])
-    return dict(mixed) if out_of_step(interpreted) < out_of_step(recompiled) else None
 
 
 def online_mode(game):
@@ -627,7 +601,7 @@ class Hub:
         self.port = None
         self.lock = threading.RLock()
         self.members = {0: {'id': 0, 'name': self.name, 'game': self.game, 'rtt': 0, 'host': True,
-                            'cpu': processor(), 'system': operating_system()}}
+                            'cpu': processor()}}
         self.peers = {}          # socket -> _Peer
         self.session = None
         self.closed = False
@@ -778,9 +752,9 @@ class Hub:
                       'host_game': self.game.get('title', '')}
             if self.mode == 'netpacket':
                 common['serial'] = 'mul_poke'
-            options = mixed_processor_options(self.game.get('platform'), players)
-            if options:
-                common['options'] = options
+            mixed = MIXED_PROCESSOR_OPTIONS.get(self.game.get('platform'))
+            if mixed and len({m.get('cpu') for m in players}) > 1:  # A player that doesn't say counts as other
+                common['options'] = dict(mixed)
             for member in players[1:]:
                 peer = self._peer_of(member['id'])
                 if peer is not None:
@@ -1115,8 +1089,7 @@ class Hub:
         member_id = self._next_member
         self._next_member += 1
         self.members[member_id] = {'id': member_id, 'name': clean_name(hello.get('name')), 'game': game, 'rtt': 0,
-                                   'cpu': str(hello.get('cpu') or '')[:16],
-                                   'system': str(hello.get('system') or '')[:16]}
+                                   'cpu': str(hello.get('cpu') or '')[:16]}
         peer.role, peer.member = 'lobby', member_id
         self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port}))
         self._note(f"{self.members[member_id]['name']} joined with {game['title']}")
@@ -1249,7 +1222,7 @@ class Guest:
         self.sock = sock
         self.send(json_frame(HELLO, {'app': 'retro-pocket', 'protocol': PROTOCOL, 'role': 'lobby',
                                      'name': self.name, 'version': self.version, 'game': self.game,
-                                     'cpu': processor(), 'system': operating_system()}))
+                                     'cpu': processor()}))
         frames = Frames(64 * 1024 * 1024)
         try:
             while not self.closed:
