@@ -233,7 +233,8 @@ class TestRoom(unittest.TestCase):
                 members = sorted(room.hub.members.values(), key=lambda m: m['id'])
                 self.assertEqual({m['cpu'] for m in members}, {lobby.processor()})  # Each one says what it has
                 for member, cpu in zip(members, processors):
-                    member['cpu'] = cpu
+                    # Apple Silicon Macs and PCs (Intel Macs: test_n64_keeps_the_most_players_in_step_with_the_host)
+                    member['cpu'], member['system'] = cpu, 'Darwin' if cpu == 'arm64' else 'Linux'
             settings = room.start()
             room.hub.close()
             self.assertEqual(len({tuple(sorted((s.get('options') or {}).items())) for s in settings}), 1)
