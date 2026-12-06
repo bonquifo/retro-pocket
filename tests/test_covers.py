@@ -112,6 +112,21 @@ class BoxArtTest(unittest.TestCase):
         again.request(self.game)
         self.assertEqual(self.fetched, [self.URL])
 
+    def test_gametdb_switch_cover_is_kept_as_a_jpeg(self):
+        url = 'https://art.gametdb.com/switch/coverHQ/US/AAAAA.jpg'
+        jpeg = b'\xff\xd8\xff fake cover'
+        self.served[url] = jpeg
+        self.write_index({'botw': {'url': url, 'size': len(jpeg), 'sha256': hashlib.sha256(jpeg).hexdigest()}})
+        game = {'id': 'botw', 'title': 'Breath of the Wild', 'platform': 'Switch', 'year': 2017}
+        art = self.box_art()
+        art.request(game)
+        self.wait(art)
+        self.assertEqual(art.drain(), ['botw'])
+        self.assertEqual(self.fetched, [url])
+        self.assertEqual(art.path(game), art.cache_dir / 'botw.jpg')
+        self.assertEqual(art.path(game).read_bytes(), jpeg)
+        self.assertEqual(self.box_art().path(game).read_bytes(), jpeg)  # A later start finds it
+
     def test_rejects_bytes_that_do_not_match_the_index(self):
         self.served[self.URL] = b'\x89PNG tampered bytes!'
         art = self.box_art()
@@ -136,21 +151,22 @@ class BoxArtTest(unittest.TestCase):
         self.box_art().request({'id': 'blue', 'title': 'Pokémon Blue', 'platform': 'GB', 'year': 1998})
         self.assertEqual(self.fetched, [])
 
-    def test_index_entries_outside_libretro_thumbnails_are_ignored(self):
+    def test_index_entries_outside_the_art_sources_are_ignored(self):
         good = {'size': 1, 'sha256': '0' * 64}
         self.write_index({'a': dict(good, url='https://example.com/a.png'),
                           'b': dict(good, url=self.URL, size=covers.MAX_ART_BYTES + 1),
                           'c': dict(good, url=self.URL, sha256='xyz'),
                           '../d': dict(good, url=self.URL),
-                          'e': dict(good, url=self.URL)})
-        self.assertEqual(set(self.box_art().index), {'e'})
+                          'e': dict(good, url=self.URL),
+                          'f': dict(good, url='https://art.gametdb.com/wii/cover/US/RSBE01.png'),
+                          'g': dict(good, url=self.URL[:-4] + '.gif'),
+                          'h': dict(good, url='https://art.gametdb.com/switch/coverHQ/US/AAAAA.jpg')})
+        self.assertEqual(set(self.box_art().index), {'e', 'h'})
 
     def test_packaged_index_covers_every_playable_release(self):
         from library import Library
         art = covers.BoxArt(self.root / 'cache')
-        # Every system with a libretro-thumbnails repository; Switch has none.
-        playable = {g['id'] for g in Library(root=self.root / 'lib').games
-                    if 'unavailable' not in g and g['platform'] != 'Switch'}
+        playable = {g['id'] for g in Library(root=self.root / 'lib').games if 'unavailable' not in g}
         self.assertEqual(playable - set(art.index), set())
         self.assertLessEqual(set(art.index), {g['id'] for g in Library(root=self.root / 'lib').games})
 

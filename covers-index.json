@@ -594,6 +594,12 @@
    "size": 485390,
    "sha256": "8902a41b49fd3f78f4823392e1ed3dd2b7eefded54ec4503bad9d320694eabd5",
    "release": "Legend of Zelda, The - A Link Between Worlds (USA) (En,Fr,Es)"
+  },
+  "switch-zelda-breath-of-the-wild": {
+   "url": "https://art.gametdb.com/switch/coverHQ/US/AAAAA.jpg",
+   "size": 852924,
+   "sha256": "0e1db5986330d56a662a35074fbffe5b7c23920dbb665df2f1fa0ee587dc72d2",
+   "release": "The Legend of Zelda: Breath of the Wild (USA) [GameTDB AAAAA]"
   }
  }
 }

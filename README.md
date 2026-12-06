@@ -41,7 +41,7 @@ It lists **your games**: everything found in your ROM folder, shown as a grid of
 
 ### Covers
 
-Covers are the games' real box art from [libretro-thumbnails](https://github.com/libretro-thumbnails) (RetroArch's box art collection). `covers-index.json` lists, for every release that has a box, the exact file at a pinned commit with its size and SHA-256. Retro Pocket downloads that file the first time the cover is shown (your own games first), keeps it only if it matches, and caches it in `covers/downloaded/` in the data directory. Start with `--no-cover-downloads` to fetch no box art. Apart from box art, the downloadable builds only contact GitHub: to look for updates (see Updates) and, on the Patch Notes page, to read the releases' notes.
+Covers are the games' real box art from [libretro-thumbnails](https://github.com/libretro-thumbnails) (RetroArch's box art collection), and from [GameTDB](https://www.gametdb.com/) for Switch games, which libretro-thumbnails has no collection for. `covers-index.json` lists, for every release that has a box, the exact file (at a pinned commit, for libretro-thumbnails) with its size and SHA-256. Retro Pocket downloads that file the first time the cover is shown (your own games first), keeps it only if it matches, and caches it in `covers/downloaded/` in the data directory. Start with `--no-cover-downloads` to fetch no box art. Apart from box art, the downloadable builds only contact GitHub: to look for updates (see Updates) and, on the Patch Notes page, to read the releases' notes.
 
 Releases without a box (download-only eShop and Virtual Console titles, Switch, mobile and arcade games) and covers that haven't downloaded yet show a plain card with the system and title.
 

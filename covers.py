@@ -5,8 +5,9 @@ A game's cover is, in order:
      <data dir>/covers/<game id>.png|.jpg|.jpeg, or next to the ROM found in
      the ROM folder with the same name ("Pokemon - Red Version (USA, Europe)
      (SGB Enhanced).png", the naming RetroArch's libretro-thumbnails use);
-  2. its box art from libretro-thumbnails, listed with a pinned commit, size
-     and SHA-256 in covers-index.json, downloaded once into
+  2. its box art from libretro-thumbnails (or GameTDB, for Switch games, which
+     libretro-thumbnails has no collection for), listed with its exact address,
+     size and SHA-256 in covers-index.json, downloaded once into
      <data dir>/covers/downloaded/ and checked against that digest;
   3. a plain card with the system and title, for games without box art
      (download-only and non-Nintendo releases), offline, or while downloading.
@@ -30,7 +31,9 @@ from viewport import fit_rect
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg')
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 INDEX = Path(__file__).with_name('covers-index.json')
-ART_URL_PREFIX = 'https://raw.githubusercontent.com/libretro-thumbnails/'
+# Where box art may come from: libretro-thumbnails at a pinned commit, and GameTDB's Switch covers.
+ART_SOURCES = ('https://raw.githubusercontent.com/libretro-thumbnails/', 'https://art.gametdb.com/switch/')
+ART_SUFFIXES = ('.png', '.jpg')
 MAX_ART_BYTES = 4 * 1024 * 1024
 
 PLATFORM_NAMES = {
@@ -207,13 +210,14 @@ class BoxArt:
     def _valid(game_id, entry):
         return (isinstance(game_id, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', game_id)
                 and isinstance(entry, dict) and isinstance(entry.get('url'), str)
-                and entry['url'].startswith(ART_URL_PREFIX)
+                and entry['url'].startswith(ART_SOURCES) and entry['url'].lower().endswith(ART_SUFFIXES)
                 and type(entry.get('size')) is int and 0 < entry['size'] <= MAX_ART_BYTES
                 and isinstance(entry.get('sha256'), str)
                 and re.fullmatch(r'[0-9a-f]{64}', entry['sha256']) is not None)
 
     def _file(self, game_id):
-        return self.cache_dir / f'{game_id}.png'
+        """The cached copy, named after its kind of picture (GameTDB's covers are JPEGs)."""
+        return self.cache_dir / (game_id + self.index[game_id]['url'][-4:].lower())
 
     def path(self, game):
         """The verified downloaded art for a game, or None."""

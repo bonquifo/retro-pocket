@@ -9,6 +9,10 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
+## Unreleased: More box art
+### Improved
+- The Legend of Zelda: Breath of the Wild shows its Switch box art in the library, like the other games.
+
 ## v1.4.0: A new library
 ### New
 - A new look for the library: your games shown by their covers, each system under its own coloured heading, with a page for each game that shows its details, your time played and your save slots.

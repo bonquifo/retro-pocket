@@ -274,3 +274,14 @@ The owner missed the design's coloured console headings ("Section 01 · Nintendo
 | The owner's library, in the real window | Retro Pocket's hidden window with a copy of their data folder (their ROM folder read in place, nothing changed): 12 sections, Section 01 Game Boy to Section 12 Switch, each in its console's colour, holding all 47 games in the same order; headings have their own ids and label their sections. The same colours in light and dark mode, and the tabs and Sort menu keep their colour squares. |
 | Other views | Sorted by year (and the other sorts), "All" keeps its one "All games" heading with each card's console. Favorites with none starred shows its message; picking DS shows its one heading with its 16 games. A game's page counts through all games in order (6 / 47, then 7 / 47), and Back returns to its card. No page errors. |
 | Tests | 431 tests pass (15 skipped), pyflakes clean. |
+
+## Breath of the Wild's box art (2026-12-06, Windows 11, network)
+
+The Legend of Zelda: Breath of the Wild was the only game in the owner's library without its box art: libretro-thumbnails, where every other cover comes from, has no Switch collection. It now takes GameTDB's US Switch cover, pinned in `covers-index.json` by size and SHA-256 like the others.
+
+| Check | Result |
+| --- | --- |
+| The owner's library, in the real window | Retro Pocket's hidden window with a copy of their data folder (their ROM folder read in place, box art downloads on): the cover downloaded from GameTDB, matched its digest and was saved as `switch-zelda-breath-of-the-wild.jpg`; the card swapped its drawn cover for it, and all 47 cards now show box art. On the Switch heading the card shows the cover in dark and light mode, and the game's page shows it at full size (1166×1888). A second start used the saved copy without downloading. No page errors. |
+| Classic window | The fallback window draws the same picture (portrait, the Switch logo in its corner) instead of the drawn cover. |
+| Downloads | Each build's `--network` check in CI now downloads one cover from libretro-thumbnails and one from GameTDB; both downloaded here over HTTPS and matched. Unit tests: GameTDB's JPEG is kept as `.jpg` and found again on the next start; entries from elsewhere on GameTDB, or not PNG or JPEG, are ignored; every playable game, Switch included, has box art in the index. |
+| Tests | 432 tests pass (15 skipped), pyflakes clean. |

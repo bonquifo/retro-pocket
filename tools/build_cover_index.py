@@ -6,7 +6,8 @@ release name (No-Intro, or Redump for GameCube) of its catalogued dumps by
 SHA-1, picks the first name that has a box art file in the matching
 libretro-thumbnails repository at a pinned commit, downloads that file once
 and records its size and SHA-256. Retro Pocket then downloads exactly those
-bytes at runtime and rejects anything else.
+bytes at runtime and rejects anything else. libretro-thumbnails has no Switch
+collection, so Switch games listed in GAMETDB take GameTDB's US cover.
 
 Usage: python3 tools/build_cover_index.py WORK_DIR [--refresh]
 
@@ -42,6 +43,10 @@ SYSTEMS = {  # platform: (libretro-thumbnails repository, DAT path or None)
     'Wii U': ('Nintendo_-_Wii_U', None),  # Catalogued as .wua archives; match by title.
     'Mini': ('Nintendo_-_Pokemon_Mini', 'no-intro/Nintendo - Pokemon Mini.dat'),
 }
+# Switch games: GameTDB's ID is the last five letters of the game's product code
+# (HAC-P-AAAAA is Breath of the Wild); look it up at https://www.gametdb.com/Switch.
+GAMETDB = {'switch-zelda-breath-of-the-wild': 'AAAAA'}
+GAMETDB_ART = 'https://art.gametdb.com/switch/coverHQ/US/{}.jpg'
 UA = {'User-Agent': 'retro-pocket-cover-index'}
 
 
@@ -85,6 +90,15 @@ def title_stems(title):
     return stems
 
 
+def record(work, index, game, url, release):
+    """Download a cover once and pin its size and SHA-256."""
+    data = fetch(url, binary=True)
+    (work / 'art' / (game['id'] + url[-4:].lower())).write_bytes(data)
+    index['covers'][game['id']] = {'url': url, 'size': len(data),
+                                   'sha256': hashlib.sha256(data).hexdigest(), 'release': release}
+    print(f"{game['id']}: {release} ({len(data)} bytes)")
+
+
 def main(work, refresh=False):
     work = Path(work)
     (work / 'art').mkdir(parents=True, exist_ok=True)
@@ -95,8 +109,14 @@ def main(work, refresh=False):
         index = json.loads(out.read_text(encoding='utf-8'))
     pinned, listings, dats = {}, {}, {}
     for game in library.games:
+        if game['id'] in index['covers']:
+            continue
+        if game['id'] in GAMETDB:
+            record(work, index, game, GAMETDB_ART.format(GAMETDB[game['id']]),
+                   f"{ascii_fold(game['title'])} (USA) [GameTDB {GAMETDB[game['id']]}]")
+            continue
         # Catalogue-only titles get art too, matched by title, when their system has a repository.
-        if game['platform'] not in SYSTEMS or game['id'] in index['covers']:
+        if game['platform'] not in SYSTEMS:
             continue
         repo, dat = SYSTEMS[game['platform']]
         if repo not in pinned:
@@ -130,11 +150,7 @@ def main(work, refresh=False):
         path = f'Named_Boxarts/{thumbnail_name(chosen)}'
         url = f'https://raw.githubusercontent.com/libretro-thumbnails/{repo}/{pinned[repo]}/' + \
             urllib.parse.quote(path)
-        data = fetch(url, binary=True)
-        (work / 'art' / f"{game['id']}.png").write_bytes(data)
-        index['covers'][game['id']] = {'url': url, 'size': len(data),
-                                       'sha256': hashlib.sha256(data).hexdigest(), 'release': chosen}
-        print(f"{game['id']}: {chosen} ({len(data)} bytes)")
+        record(work, index, game, url, chosen)
     with open(out, 'w', encoding='utf-8', newline='\n') as output:
         output.write(json.dumps(index, indent=1, ensure_ascii=False) + '\n')
     print(f'wrote {out} with {len(index["covers"])} covers')

@@ -13,7 +13,8 @@ pygame-ce and emulators, as playing a game would:
   - macOS: iconutil unpacks the app icon that Info.plist names
   - the mGBA core loads and emulates a test cartridge, and saves
   - each system's emulator is found and built for this CPU
-  - --network: box art downloads over HTTPS and matches its pinned digest
+  - --network: box art downloads over HTTPS from each of its sources and matches
+    its pinned digest
   - --run-emulators: the emulators start (from per-game copies, as Play makes
     them) and report their version or usage; on macOS, Apple's code
     signatures are checked too
@@ -253,12 +254,15 @@ def main(argv=None):
         def box_art():
             import covers
             art = covers.BoxArt(scratch / 'covers')
-            game_id = next(iter(art.index))
-            art._download(game_id)
-            path = art.path({'id': game_id})
-            if path is None:
-                raise RuntimeError('the download did not match covers-index.json')
-            return f'{game_id}: {path.stat().st_size} bytes over HTTPS, digest matches'
+            fetched = []
+            for source in covers.ART_SOURCES:  # One picture from each place box art comes from
+                game_id = next(g for g, entry in art.index.items() if entry['url'].startswith(source))
+                art._download(game_id)
+                path = art.path({'id': game_id})
+                if path is None:
+                    raise RuntimeError(f'{game_id}: the download did not match covers-index.json')
+                fetched.append(f'{game_id} ({path.stat().st_size} bytes)')
+            return ', '.join(fetched) + ' over HTTPS, digests match'
         checks.run('box art download', box_art)
 
     if args.run_emulators:
