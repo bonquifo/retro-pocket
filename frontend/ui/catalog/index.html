@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- Version of this build. In the app, Retro Pocket fills it in from the running build. -->
+<meta name="app-version" content="v1.0.0">
+<title>Retro-Pocket</title>
+<!-- What the app knows at start (the library, the version, the theme); empty when the page is opened on its own. -->
+<script id="rp-boot" type="application/json">{}</script>
+<!-- Picks the theme before first paint: the saved choice, else the system setting. -->
+<script src="js/theme.js"></script>
+<link rel="icon" href="img/retro-pocket.png">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/catalog.css">
+</head>
+<body>
+
+<div id="app" class="app">
+  <header class="masthead">
+    <div class="mast-inner">
+      <div class="brand">
+        <div class="brand-row">
+          <p class="wordmark">Retro-Pocket</p>
+          <p class="version" id="versionTag"><span class="vh">Version </span><span id="appVersion"></span></p>
+          <button type="button" class="update-btn" id="updateBtn" data-action="update-open" hidden>
+            <i data-icon="load"></i><span id="updateLabel">Update available!</span>
+          </button>
+        </div>
+        <p class="issue" id="issueLine">The catalog</p>
+      </div>
+      <div class="mast-actions">
+        <button type="button" class="btn-line search-trigger" id="searchBtn" data-action="open-search" aria-keyshortcuts="/">
+          <i data-icon="search"></i><span class="label">Search games</span>
+        </button>
+        <button type="button" class="btn-line fav-toggle" id="favToggle" data-action="toggle-favs" aria-pressed="false">
+          <i data-icon="star"></i><span>Favorites</span><span class="count" id="favCount">0</span>
+        </button>
+        <button type="button" class="btn-line all-toggle" id="allToggle" data-action="toggle-all" aria-pressed="false" hidden>
+          <i data-icon="grid"></i><span>Full catalog</span><span class="count" id="allCount">0</span>
+        </button>
+        <button type="button" class="btn-line theme-toggle" id="themeToggle" data-action="toggle-theme">
+          <i data-icon="sun"></i><span>Light mode</span>
+        </button>
+        <button type="button" class="btn-line" id="notesBtn" data-action="open-notes">
+          <i data-icon="notes"></i><span>Patch Notes/Change log</span>
+        </button>
+      </div>
+    </div>
+    <div class="mast-rule"><hr></div>
+  </header>
+
+  <nav class="contents" id="contents" aria-label="Systems and sorting">
+    <div class="contents-inner">
+      <div class="contents-rail od-rail" id="contentsRail" role="group" aria-label="Filter by system"></div>
+      <div class="sort" id="sortGroup">
+        <button type="button" class="sort-trigger" id="groupBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="groupMenu">
+          <span>Sort</span><i data-icon="list"></i>
+        </button>
+        <div class="group-menu" id="groupMenu" role="menu" aria-labelledby="groupBtn" hidden></div>
+        <span class="select-wrap">
+          <select id="sortSelect" aria-label="Sort by">
+            <option value="console" selected>Console</option>
+            <option value="title">A–Z</option>
+            <option value="year">Year</option>
+            <option value="recent">Recently played</option>
+            <option value="franchise">Franchise</option>
+          </select>
+          <span class="select-chev" aria-hidden="true"><i data-icon="down"></i></span>
+        </span>
+      </div>
+    </div>
+  </nav>
+
+  <main id="library" class="page" aria-label="Game catalog">
+    <h1 class="vh">Game catalog</h1>
+    <section id="feature" class="feature" aria-labelledby="feature-h" hidden></section>
+    <div id="sections"></div>
+    <div id="empty" class="empty" hidden></div>
+  </main>
+
+  <main id="spread" class="page spread" aria-labelledby="sp-title" hidden>
+    <div class="spread-bar">
+      <button type="button" class="btn-text" data-action="back"><i data-icon="back"></i><span>Back to catalog</span></button>
+      <div class="pager">
+        <span class="pager-pos" id="sp-pos" aria-live="polite"></span>
+        <button type="button" class="icon-btn" data-action="prev" aria-label="Previous game" aria-keyshortcuts="ArrowLeft"><i data-icon="prev"></i></button>
+        <button type="button" class="icon-btn" data-action="next" aria-label="Next game" aria-keyshortcuts="ArrowRight"><i data-icon="next"></i></button>
+      </div>
+    </div>
+    <article class="spread-grid">
+      <figure class="spread-art" id="sp-art"></figure>
+      <div class="spread-copy" id="sp-copy"></div>
+    </article>
+  </main>
+
+  <main id="notes" class="page notes" aria-labelledby="notes-title" hidden>
+    <div class="spread-bar">
+      <button type="button" class="btn-text" data-action="notes-back"><i data-icon="back"></i><span id="notesBackLabel">Back to catalog</span></button>
+      <p class="pager-pos">From the GitHub releases</p>
+    </div>
+    <header class="notes-head">
+      <p class="eyebrow">Patch notes / Change log</p>
+      <h1 class="notes-title" id="notes-title" tabindex="-1">What's changed</h1>
+      <p class="notes-sub" id="notesSub"></p>
+    </header>
+    <ol class="timeline" id="timeline" aria-label="Releases, newest first"></ol>
+  </main>
+</div>
+
+<dialog id="palette" class="palette" aria-labelledby="pal-label">
+  <div class="pal-head">
+    <label class="pal-label" id="pal-label" for="pal-q">Search the catalog</label>
+    <div class="pal-field">
+      <i data-icon="search"></i>
+      <input id="pal-q" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <button type="button" class="icon-btn" data-action="pal-close" aria-label="Close search"><i data-icon="close"></i></button>
+    </div>
+  </div>
+  <p class="eyebrow pal-caption" id="pal-caption">Recently played</p>
+  <ul class="pal-list" id="pal-list" role="listbox" aria-labelledby="pal-caption"></ul>
+  <div class="pal-empty" id="pal-empty" hidden>
+    <p id="pal-empty-text"></p>
+    <button type="button" class="btn-line" data-action="pal-clear">Clear search</button>
+  </div>
+  <p class="pal-foot">↑ ↓ move · Enter opens · Esc closes</p>
+</dialog>
+
+<div id="launch" class="launch" role="dialog" aria-modal="true" aria-labelledby="launchTitle" hidden>
+  <div class="launch-inner">
+    <div class="launch-art" id="launchArt"></div>
+    <div class="launch-copy">
+      <p class="eyebrow" id="launchEyebrow">Starting</p>
+      <h2 class="launch-title" id="launchTitle"></h2>
+      <p class="launch-core" id="launchCore"></p>
+      <div class="progress" role="progressbar" aria-label="Starting game"><span></span></div>
+      <button type="button" class="btn-ghost" id="launchCancel" data-action="launch-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div id="ingame" class="ingame" role="region" aria-label="Now playing" hidden>
+  <header class="ig-bar">
+    <span class="chip od-fixed" id="igChip"></span>
+    <p class="ig-title od-truncate od-fill" id="igTitle"></p>
+    <p class="ig-timer od-fixed"><span class="vh">Session time </span><span id="igTimer">00:00</span></p>
+    <button type="button" class="btn-ghost od-fixed" id="igMenuBtn" data-action="ig-menu" aria-keyshortcuts="Escape"><i data-icon="menu"></i><span>Menu</span><kbd class="kbd">Esc</kbd></button>
+  </header>
+  <div class="ig-stage">
+    <figure class="ig-figure">
+      <div class="ig-art" id="igArt"></div>
+      <figcaption class="ig-caption" id="igCaption">The game would be running here — Retro-Pocket's emulator isn't part of this mockup.</figcaption>
+      <div class="ig-actions" id="igActions" hidden></div>
+    </figure>
+  </div>
+</div>
+
+<dialog id="qmenu" class="qmenu" aria-labelledby="qmTitle">
+  <div class="qm-head">
+    <p class="qm-game od-truncate" id="qmGame"></p>
+    <h2 id="qmTitle">Paused</h2>
+    <p class="qm-status" id="qmStatus" role="status" aria-live="polite"></p>
+  </div>
+  <div id="qmBody"></div>
+</dialog>
+
+<dialog id="updateDialog" class="udialog" aria-labelledby="udTitle">
+  <div class="ud-head">
+    <p class="eyebrow">Software update</p>
+    <h2 id="udTitle" tabindex="-1">Update available</h2>
+  </div>
+  <div class="ud-body" id="udBody"></div>
+  <div class="ud-actions" id="udActions"></div>
+</dialog>
+
+<dialog id="online" class="odialog" aria-labelledby="olTitle">
+  <div class="ol-head">
+    <div class="ol-head-text">
+      <p class="eyebrow">Play online</p>
+      <h2 id="olTitle" tabindex="-1"></h2>
+    </div>
+    <button type="button" class="icon-btn ol-close" id="olClose" data-ol="close" aria-label="Close online play"><i data-icon="close"></i></button>
+  </div>
+  <div class="ol-body" id="olBody"></div>
+</dialog>
+
+<div id="restart" class="restart" role="status" aria-live="polite" hidden>
+  <div class="restart-inner">
+    <p class="restart-word">Retro-Pocket</p>
+    <p class="restart-ver" id="restartVer"></p>
+    <p class="restart-msg" id="restartMsg">Restarting…</p>
+    <div class="progress" aria-hidden="true"><span></span></div>
+  </div>
+</div>
+
+<div id="notice" class="notice" role="status" hidden>
+  <span class="notice-icon" id="noticeIcon" aria-hidden="true"></span>
+  <div class="notice-text">
+    <p class="notice-title" id="noticeTitle"></p>
+    <p class="notice-msg" id="noticeMsg"></p>
+    <div class="notice-actions" id="noticeActions" hidden></div>
+  </div>
+  <button type="button" class="icon-btn notice-close" data-action="notice-close" aria-label="Dismiss notification"><i data-icon="close"></i></button>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="js/backend.js"></script>
+<script src="js/retro-pocket-data.js"></script>
+<script src="js/catalog.js"></script>
+</body>
+</html>

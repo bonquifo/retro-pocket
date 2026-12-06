@@ -982,6 +982,12 @@ def main():
                         help='open straight on the library, without the launch screen')
     parser.add_argument('--update', action='store_true',
                         help='install the newest release now, without opening the library, and exit')
+    parser.add_argument('--classic', action='store_true',
+                        help='open the classic library window instead of the catalogue page '
+                             '(also $RETRO_POCKET_CLASSIC=1)')
+    parser.add_argument('--check-ui', action='store_true',
+                        help='open the catalogue page in a hidden window, check that it starts with its fonts '
+                             'and without errors, and exit')
     parser.add_argument('--version', action='store_true', help='print the version and exit')
     args = parser.parse_args()
     if args.version:
@@ -994,6 +1000,22 @@ def main():
         _windowless_output(library, windowless)
         if args.update:
             return update_now(library.root)
+        if args.check_ui:
+            import webui
+            try:
+                return webui.run(library, args.core, download_covers=False, check_updates=False, check=True)
+            except webui.Unavailable as exc:
+                print(f'UI check: {exc}', file=sys.stderr)
+                return 1
+        if not args.classic and os.environ.get('RETRO_POCKET_CLASSIC') != '1':
+            # The catalogue page, in a web view; the classic window where there is none.
+            import webui
+            try:
+                return webui.run(library, args.core, show_all=args.all,
+                                 download_covers=not args.no_cover_downloads,
+                                 check_updates=not args.no_update_check)
+            except webui.Unavailable as exc:
+                print(f'Opening the classic library window: {exc}', file=sys.stderr)
         App(library, args.core, show_all=args.all, download_covers=not args.no_cover_downloads,
             check_updates=not args.no_update_check, launch_screen=not args.no_launch_screen).run()
     except (OSError, ValueError, pg.error) as e:

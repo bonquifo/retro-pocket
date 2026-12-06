@@ -5,6 +5,8 @@
     "series": "Zelda",
     "platform": "SNES",
     "year": 1991,
+    "developer": "Nintendo EAD",
+    "genre": "Action-adventure",
     "variants": [
       {
         "label": "USA",
@@ -34,6 +36,8 @@
     "series": "Zelda",
     "platform": "N64",
     "year": 1998,
+    "developer": "Nintendo EAD",
+    "genre": "Action-adventure",
     "variants": [
       {
         "label": "USA",
@@ -68,6 +72,8 @@
     "series": "Zelda",
     "platform": "N64",
     "year": 2000,
+    "developer": "Nintendo EAD",
+    "genre": "Action-adventure",
     "variants": [
       {
         "label": "USA",
@@ -92,6 +98,8 @@
     "series": "Zelda",
     "platform": "3DS",
     "year": 2013,
+    "developer": "Nintendo EAD",
+    "genre": "Action-adventure",
     "variants": [
       {
         "label": "USA (En,Fr,Es) (decrypted dump)",
@@ -106,6 +114,8 @@
     "series": "Zelda",
     "platform": "Switch",
     "year": 2017,
+    "developer": "Nintendo EPD",
+    "genre": "Action-adventure",
     "variants": [
       {
         "label": "USA v1.0.0 (NSP)",

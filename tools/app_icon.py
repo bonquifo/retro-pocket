@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retro Pocket's Mac app icon: the logo on a rounded-square plate, as .icns.
+"""Retro Pocket's app icon: the logo on a rounded-square plate, as .icns (Mac apps) or .ico (the library window).
 
     python tools/app_icon.py RetroPocket.icns      # what tools/build_macos.py puts in each app
     python tools/app_icon.py icon.png --size 1024  # one size, to look at
@@ -132,6 +132,22 @@ def icns():
     return b'icns' + struct.pack('>I', 8 + len(body)) + body
 
 
+ICO_SIZES = (32, 64, 128, 256)
+
+
+def ico(sizes=ICO_SIZES):
+    """A Windows .ico file (the library window's icon): PNG images, which Windows reads since Vista."""
+    images = [(size, png(render(size), size)) for size in sizes]
+    header = struct.pack('<HHH', 0, 1, len(images))
+    offset = len(header) + 16 * len(images)
+    entries, body = b'', b''
+    for size, data in images:
+        side = 0 if size >= 256 else size  # 0 means 256
+        entries += struct.pack('<BBBBHHII', side, side, 0, 0, 1, 32, len(data), offset + len(body))
+        body += data
+    return header + entries + body
+
+
 def read_icns(data):
     """[(type, data)] of an .icns file's entries; raises ValueError if it isn't one."""
     if len(data) < 8 or data[:4] != b'icns' or struct.unpack_from('>I', data, 4)[0] != len(data):
@@ -149,12 +165,14 @@ def read_icns(data):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Make Retro Pocket's Mac app icon.")
-    parser.add_argument('output', type=Path, help='an .icns file, or with --size a .png')
+    parser = argparse.ArgumentParser(description="Make Retro Pocket's app icon.")
+    parser.add_argument('output', type=Path, help='an .icns or .ico file, or with --size a .png')
     parser.add_argument('--size', type=int, help='write one PNG of this many pixels (32 or a multiple of 64)')
     args = parser.parse_args(argv)
     if args.size:
         args.output.write_bytes(png(render(args.size), args.size))
+    elif args.output.suffix.lower() == '.ico':
+        args.output.write_bytes(ico())
     else:
         args.output.write_bytes(icns())
     print(args.output)

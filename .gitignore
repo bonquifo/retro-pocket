@@ -18,3 +18,5 @@ desktop.ini
 build-info.json
 # Built by tools/build_linux.py (and netguard.py on Linux) from net_shim.c
 net_shim.so
+# The design tool's sample box art (frontend/ui/catalog/README.md): the publishers' artwork, kept out
+frontend/ui/catalog/assets/

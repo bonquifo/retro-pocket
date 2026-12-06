@@ -9,7 +9,8 @@
 #      with the Developer ID and notarized by Apple, when the repository has
 #      the secrets for it (tools/sign_macos.py);
 #   3. unpacked and checked from the inside with its own Python
-#      (tools/verify_build.py);
+#      (tools/verify_build.py), including the library page opening in the
+#      system's web view with its fonts and without errors;
 #   4. updated in place by an older copy of itself, the way a user's copy
 #      updates (tools/check_update.py);
 # and kept as an artifact for two weeks.
@@ -81,6 +82,10 @@ jobs:
           if [ "$release" = true ] && ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::A release version looks like 1.2.0, not '$version'"; exit 1
           fi
+          # A release needs its change notes in CHANGELOG.md (they open its release page and the Patch Notes page).
+          if [ "$release" = true ] && ! python tools/changelog.py "$version" --release > /dev/null; then
+            echo "::error::CHANGELOG.md has no notes for v$version"; exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Retro Pocket $version (release: $release)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -112,6 +117,18 @@ jobs:
         run: .venv\Scripts\python -m unittest discover -s tests -v
       - name: Build
         run: .venv\Scripts\python tools\build_windows.py
+      - name: Edge WebView2 for the library page (Windows 10 and 11 have it; a server may not)
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+          if (-not $version -or $version -eq '0.0.0.0') {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            Start-Process $setup -ArgumentList '/silent', '/install' -Wait
+            $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+          }
+          "Edge WebView2 $version"
       - name: Check the build from the inside
         shell: pwsh
         run: |
@@ -119,7 +136,7 @@ jobs:
           Expand-Archive dist\Retro-Pocket-Windows.zip -DestinationPath $dir
           $build = Join-Path $dir 'Retro Pocket'
           & "$build\python\python.exe" tools\verify_build.py --app-dir $build --arch x86_64 --network `
-            --run-emulators --expect-version $env:RETRO_POCKET_VERSION
+            --run-emulators --check-ui --expect-version $env:RETRO_POCKET_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Update an older copy to this build
         run: .venv\Scripts\python tools\check_update.py dist\Retro-Pocket-Windows.zip
@@ -139,11 +156,11 @@ jobs:
       RETRO_POCKET_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install the distribution's emulators
+      - name: Install the distribution's emulators, and WebKitGTK for the library page
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-venv libretro-mgba desmume \
-            mupen64plus-ui-console mupen64plus-video-glide64mk2
+            mupen64plus-ui-console mupen64plus-video-glide64mk2 python3-gi gir1.2-webkit2-4.1 xvfb
       - name: Set up from source (setup.sh)
         run: ./setup.sh
       - name: Unit tests
@@ -158,8 +175,10 @@ jobs:
           build="$dir/retro-pocket"
           "$build/setup.sh"
           # Azahar has no Ubuntu package (it is an AppImage), so the 3DS emulator may be missing here.
-          "$build/.venv/bin/python" tools/verify_build.py --app-dir "$build" --arch x86_64 --optional 3ds \
-            --network --launcher "$build/RetroPocket.sh" --expect-version "$RETRO_POCKET_VERSION"
+          # The library page needs a display: a virtual one.
+          xvfb-run -a "$build/.venv/bin/python" tools/verify_build.py --app-dir "$build" --arch x86_64 \
+            --optional 3ds --network --check-ui --launcher "$build/RetroPocket.sh" \
+            --expect-version "$RETRO_POCKET_VERSION"
       - name: Update an older copy to this build
         run: .venv/bin/python tools/check_update.py dist/Retro-Pocket-Linux.tar.gz
       - uses: actions/upload-artifact@v7
@@ -225,7 +244,7 @@ jobs:
           PYTHONHOME="$resources/python" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
           SSL_CERT_FILE="$resources/python/lib/python3.12/site-packages/certifi/cacert.pem" \
             "$app/Contents/MacOS/python3.12" tools/verify_build.py --app-dir "$resources/app" \
-            --arch ${{ matrix.arch }} --network --run-emulators --window \
+            --arch ${{ matrix.arch }} --network --run-emulators --window --check-ui \
             --launcher "$app/Contents/MacOS/RetroPocket" --expect-version "$RETRO_POCKET_VERSION" \
             ${{ env.SIGN == 'true' && '--notarized' || '' }}
       - name: Update an older copy to this build
@@ -263,10 +282,9 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
           cd ..
-          # The notes name the pygame-ce version requirements.txt pins (what every build carries).
-          pygame=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import bundle; print(bundle.pinned('pygame-ce'))")
-          sed "s/@PYGAME_VERSION@/$pygame/g" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
-          if grep -n '@[A-Z_]*@' "$RUNNER_TEMP/notes.md"; then echo 'unfilled placeholder in the release notes'; exit 1; fi
+          # The release's changes from CHANGELOG.md, then .github/release-notes.md with the package
+          # versions requirements.txt pins (what every build carries).
+          python3 tools/changelog.py "$VERSION" --release > "$RUNNER_TEMP/notes.md"
           # A tag push already made the tag; a release from the Actions tab makes it on this commit.
           gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Retro Pocket $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" --generate-notes

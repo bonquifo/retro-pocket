@@ -17,7 +17,21 @@ Download the latest version from the [Releases page](https://github.com/bonquifo
 
 No version includes or downloads games. To build them yourself, run `tools/build_windows.py`, `tools/build_linux.py` or `tools/build_macos.py` (each runs on any OS and writes to `dist/`; the Linux one builds its network helper on Linux, or leaves it out with `--without-network-helper`). `tools/verify_build.py` then checks a build from the inside with its own Python, as CI does: the mGBA core emulating a test cartridge, each emulator found and built for the right CPU, box art over HTTPS, and on macOS and Windows the emulators starting.
 
-Retro Pocket starts with a short launch screen while it finds your games. Its logo, a handheld in a pocket, is also the window icon and the Mac apps' icon (`logo.py` holds the pixel art; `tools/app_icon.py` makes the `.icns`). Press any key or click to skip it, or start with `--no-launch-screen` to go straight to the library.
+### The library
+
+Retro Pocket opens on its library page (`frontend/ui/catalog`), shown in the web view your system already has: Microsoft Edge WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux. It lists **your collection**, grouped by system:
+
+- **Browse:** the system tabs filter the list, and **Sort** orders it by console, title, year, recently played or franchise. Click a cover to open the game's page. **Full catalog** also shows every catalogued release, including ones you don't have yet and ones that can't be played here; `--all` starts there.
+- **Search:** **Search games** or `/` finds games by title, system, year or series.
+- **A game's page:** its details, your time played and its save slots, with **Play** (P), **Play online** (O) and **Favorite** (F). The arrow keys move to the next or previous game.
+- **While a game runs:** the library shows it, and its **Menu** (Esc) saves, loads or resets the game (for games in Retro Pocket's own window; see Saves) and quits it. If a game doesn't close, **Force close** ends it.
+- **Patch Notes/Change log** shows what changed in each release, read from GitHub. The light and dark button switches the theme; until you pick one, the library follows your computer's setting.
+
+Where there is no web view, or with `--classic` (or `RETRO_POCKET_CLASSIC=1`), Retro Pocket opens its classic library window instead. `app.py --check-ui` opens the page in a hidden window and checks that it starts with its fonts and without errors, as CI does for every build.
+
+### The classic window
+
+The classic window starts with a short launch screen while it finds your games. Its logo, a handheld in a pocket, is also the window icon and the Mac apps' icon (`logo.py` holds the pixel art; `tools/app_icon.py` makes the `.icns`). Press any key or click to skip it, or start with `--no-launch-screen` to go straight to the library.
 
 The catalogue opens on **your games**: everything found in your ROM folder, shown as a grid of covers grouped by system (NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, Pokémon mini, DS, 3DS, Nintendo 64, GameCube, Wii, Wii U, Switch). Click **Full catalogue** or press C to also see every catalogued release, including ones you don't have yet (marked *Not owned*) and ones that can't be played here (*Not playable*). Start with `--all` to open on the full catalogue.
 
@@ -27,7 +41,7 @@ The catalogue opens on **your games**: everything found in your ROM folder, show
 
 ### Covers
 
-Covers are the games' real box art from [libretro-thumbnails](https://github.com/libretro-thumbnails) (RetroArch's box art collection). `covers-index.json` lists, for every release that has a box, the exact file at a pinned commit with its size and SHA-256. Retro Pocket downloads that file the first time the cover is shown (your own games first), keeps it only if it matches, and caches it in `covers/downloaded/` in the data directory. Start with `--no-cover-downloads` to fetch no box art. Apart from box art, the downloadable builds only contact GitHub to look for updates (see Updates).
+Covers are the games' real box art from [libretro-thumbnails](https://github.com/libretro-thumbnails) (RetroArch's box art collection). `covers-index.json` lists, for every release that has a box, the exact file at a pinned commit with its size and SHA-256. Retro Pocket downloads that file the first time the cover is shown (your own games first), keeps it only if it matches, and caches it in `covers/downloaded/` in the data directory. Start with `--no-cover-downloads` to fetch no box art. Apart from box art, the downloadable builds only contact GitHub: to look for updates (see Updates) and, on the Patch Notes page, to read the releases' notes.
 
 Releases without a box (download-only eShop and Virtual Console titles, Switch, mobile and arcade games) and covers that haven't downloaded yet show a plain card with the system and title.
 
@@ -112,13 +126,13 @@ Some things work differently on macOS:
 Open a terminal inside a graphical desktop session:
 
 ```sh
-sudo apt install python3-venv libopengl0
+sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libopengl0
 cd /home/bonquifo/projects/retro-pocket
-./setup.sh          # creates .venv with pygame-ce, downloads emulators and names any missing packages
+./setup.sh          # creates .venv with pygame-ce and pywebview, downloads emulators, names any missing packages
 ./RetroPocket.sh    # or: .venv/bin/python app.py
 ```
 
-`setup.sh` puts the emulators that run on any distribution into `emulators/`, pinned and checked as on Windows: the libretro cores (mGBA, Gambatte, gpSP, Mesen, Snes9x, ParaLLEl N64) and the official AppImages of melonDS 1.1, Azahar 2127.0.1 and Cemu 2.6. Azahar needs `libopengl0`. The AppImages start faster with FUSE 2 installed (`libfuse2t64` on Ubuntu 24.04, `libfuse2` before); without it they unpack themselves to a temporary folder each time. Library data and per-game cartridge saves are stored under your XDG data directory by default; `--data-dir` overrides the location. `--core /path/to/mgba_libretro.so` uses a trusted mGBA core of your own.
+The library window uses the distribution's WebKitGTK through `python3-gi` (the `.venv` also sees the system's packages for that); without them, the classic window opens. `setup.sh` puts the emulators that run on any distribution into `emulators/`, pinned and checked as on Windows: the libretro cores (mGBA, Gambatte, gpSP, Mesen, Snes9x, ParaLLEl N64) and the official AppImages of melonDS 1.1, Azahar 2127.0.1 and Cemu 2.6. Azahar needs `libopengl0`. The AppImages start faster with FUSE 2 installed (`libfuse2t64` on Ubuntu 24.04, `libfuse2` before); without it they unpack themselves to a temporary folder each time. Library data and per-game cartridge saves are stored under your XDG data directory by default; `--data-dir` overrides the location. `--core /path/to/mgba_libretro.so` uses a trusted mGBA core of your own.
 
 For GameCube and Wii, and to play Nintendo 64 games alone in Mupen64Plus (without it they use Retro Pocket's own window), install the distribution's packages:
 
@@ -186,7 +200,7 @@ Use the game's own save menu. Every save is kept per game under `saves/<game>/` 
 - **Nintendo 64:** Mupen64Plus's own save file (for Super Mario 64, an `.eep` EEPROM file) beside `mupen64plus.cfg`; ares's own files on macOS. Online games keep every kind of N64 save in `cartridge.sav`; on Windows and Linux, a newer Mupen64Plus save is carried into it before an online game and its progress back into the Mupen64Plus files afterwards.
 - **GameCube, Wii, Wii U:** inside the game's own Dolphin or Cemu folder (`saves/<game>/`).
 
-Save states (the emulators' own snapshot features) are not managed by Retro Pocket.
+**Save states:** games in Retro Pocket's own window (NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, and Nintendo 64 when it plays there) have four save state slots, in `saves/<game>/states/`. Save, load and reset from the library's **Menu** while the game runs, or start a game from a slot on its page. A state loads only in the emulator core that made it, and online games take no save states (every player has to stay at the same point). The other emulators' own snapshot features keep their states in their own folders.
 
 ### Moving saves between Linux, Windows and macOS
 
@@ -249,9 +263,9 @@ The Pokémon games keep the online play in the table above. Their Nintendo WFC s
 
 ## Updates
 
-The downloadable Windows, macOS and Linux versions keep themselves up to date. At most once a day, when the library opens, it asks GitHub for the latest release of this repository. If that is newer, a notice says **Update to 1.3.0 available!** at the bottom right. It goes away by itself after a few seconds, or with its ×. An **Update to 1.3.0** button then stays in the corner until the update is installed, so you can start it later. One click on either does everything:
+The downloadable Windows, macOS and Linux versions keep themselves up to date. At most once a day, when the library opens, it asks GitHub for the latest release of this repository. If that is newer, a notice says **Update to v1.3.0 available!** at the bottom right. It goes away by itself after a few seconds, or with its ×. A button then stays until the update is installed, so you can start it later: **Update to v1.3.0 available!** next to the version number (in the classic window, **Update to 1.3.0** in the corner). One click on either does everything:
 
-1. Retro Pocket downloads this version's file from the release. The file is accepted only if its size and SHA-256 match what GitHub publishes for it, and it is unpacked next to the installation and checked to be the expected version for the same system. The status line shows the progress. If the download fails, the button tries again.
+1. Retro Pocket downloads this version's file from the release. The file is accepted only if its size and SHA-256 match what GitHub publishes for it, and it is unpacked next to the installation and checked to be the expected version for the same system. The library shows the progress (the classic window, in its status line). If the download fails, the button tries again.
 2. As soon as the update is ready, the library closes by itself, unless a game is running or online play is open; then it waits until they're closed. A small helper (PowerShell on Windows, a shell script on Linux) puts the installed version aside, moves the new one into place, carries your `roms` folder over (on Linux also `.venv`, then reruns `setup.sh`), deletes the old version and opens the library again. If any step fails, the installed version is put back and opened again. A Mac app swaps itself before it closes, and the helper only opens the new version. That also covers an app opened straight from the download, which macOS runs from a temporary read-only copy: the update goes to the app's real folder.
 3. The next start shows whether the update worked. The log is `logs/update.log` in the data directory.
 
@@ -277,7 +291,9 @@ To release a version, either:
 - on the Actions tab, open **Build, check and release**, choose **Run workflow**, and enter the version (such as `1.2.0`); or
 - push a tag: `git tag v1.2.0`, then `git push origin v1.2.0`.
 
-The release is published, with the four builds, a `SHA256SUMS` file and notes listing the changes, only if every check passed. Within a day, installed copies offer the update.
+The release is published, with the four builds, a `SHA256SUMS` file and notes, only if every check passed. Within a day, installed copies offer the update.
+
+Each release's notes start with its part of `CHANGELOG.md`: a `## v1.2.0: Title` heading, then `### New`, `### Improved` and `### Fixed` lists in plain words. The release job copies that part in (`tools/changelog.py`), followed by `.github/release-notes.md`, and the library's Patch Notes page shows the lists. Changes wait under `## Unreleased: Title` until then; rename it to the version before releasing, because a release without its notes is refused.
 
 ### Signing the Mac apps
 

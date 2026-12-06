@@ -30,6 +30,17 @@ def png_size(data):
     return width, height
 
 
+def png_pixels(data):
+    """A PNG's decompressed scanlines (the same whatever zlib compressed them)."""
+    position, idat = 8, b''
+    while position < len(data):
+        length, kind = struct.unpack_from('>I4s', data, position)
+        if kind == b'IDAT':
+            idat += data[position + 8:position + 8 + length]
+        position += 12 + length
+    return zlib.decompress(idat)
+
+
 class AppIconTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -42,6 +53,33 @@ class AppIconTest(unittest.TestCase):
         for (kind, data), (_, size) in zip(entries[1:], app_icon.ICNS_IMAGES):
             with self.subTest(kind=kind):
                 self.assertEqual(png_size(data), (size, size))
+
+    def test_ico_for_the_library_window(self):
+        data = app_icon.ico()
+        self.assertEqual(struct.unpack_from('<HHH', data), (0, 1, len(app_icon.ICO_SIZES)))
+        end = 6 + 16 * len(app_icon.ICO_SIZES)
+        for n, size in enumerate(app_icon.ICO_SIZES):
+            with self.subTest(size=size):
+                width, height, _, _, planes, bits, length, offset = struct.unpack_from('<BBBBHHII', data, 6 + 16 * n)
+                self.assertEqual((width or 256, height or 256, planes, bits), (size, size, 1, 32))
+                self.assertEqual(offset, end)  # Images follow one another, nothing between
+                self.assertEqual(png_size(data[offset:offset + length]), (size, size))
+                end = offset + length
+        self.assertEqual(end, len(data))
+
+    def test_the_library_page_has_the_current_icons(self):
+        folder = Path(__file__).resolve().parents[1] / 'frontend' / 'ui' / 'catalog' / 'img'
+        page = (folder / 'retro-pocket.png').read_bytes()
+        self.assertEqual(png_size(page), (256, 256))
+        self.assertEqual(png_pixels(page), png_pixels(app_icon.png(app_icon.render(256), 256)))
+        window = (folder / 'retro-pocket.ico').read_bytes()
+        made = app_icon.ico()
+        self.assertEqual(window[:6 + 16 * len(app_icon.ICO_SIZES)][:6], made[:6])
+        for n in range(len(app_icon.ICO_SIZES)):
+            def image(data):
+                length, offset = struct.unpack_from('<II', data, 6 + 16 * n + 8)
+                return png_pixels(data[offset:offset + length])
+            self.assertEqual(image(window), image(made))
 
     def test_plate_logo_and_clear_corners(self):
         for size in (64, 1024):
@@ -89,6 +127,14 @@ class AppIconTest(unittest.TestCase):
                 finally:
                     sys.stdout = stdout
             self.assertEqual(png_size(out.read_bytes()), (64, 64))
+            ico = Path(tmp) / 'icon.ico'
+            with open(os.devnull, 'w') as quiet:
+                stdout, sys.stdout = sys.stdout, quiet
+                try:
+                    app_icon.main([str(ico)])
+                finally:
+                    sys.stdout = stdout
+            self.assertEqual(ico.read_bytes()[:4], bytes((0, 0, 1, 0)))
 
 
 if __name__ == '__main__':

@@ -23,6 +23,29 @@ def eventually(check, timeout=10):
     return check()
 
 
+class LoadSlotTest(unittest.TestCase):
+    """A save slot picked on the game's page reaches the built-in player as --load-state 1-4."""
+
+    def test_the_slot_goes_to_the_worker_and_on_to_the_player(self):
+        from unittest.mock import Mock, patch
+        import emulator_worker
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Mock(root=Path(tmp), rom_dir=None)
+            game = {'id': 'gb-one', 'title': 'Game One', 'platform': 'GB'}
+            with patch.object(EmulatorSession, 'start', side_effect=lambda argv, log, env=None: argv):
+                argv = EmulatorSession.for_game(library, game, load_slot=2)
+                self.assertNotIn('--load-state', EmulatorSession.for_game(library, game))
+            self.assertEqual(argv[argv.index('--load-state') + 1], '3')
+            self.assertEqual(argv[-2:], ['--', 'gb-one'])
+            with patch('compat.popen', side_effect=lambda argv, **kw: argv):
+                player = emulator_worker.built_in_player(Path(tmp) / 'g.gb', 'core', Path(tmp), game, 'GB',
+                                                         load_slot=2)
+                online = emulator_worker.built_in_player(Path(tmp) / 'g.gb', 'core', Path(tmp), game, 'GB',
+                                                         online={'mode': 'link'}, load_slot=2)
+            self.assertEqual(player[player.index('--load-state') + 1], '3')
+            self.assertNotIn('--load-state', online)  # Online, everyone starts from the same place
+
+
 class SessionTest(unittest.TestCase):
     def test_reclaims_only_its_own_abandoned_launch_snapshot(self):
         from emulator_worker import cleanup_stale_snapshots

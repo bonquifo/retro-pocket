@@ -4,6 +4,8 @@
     "title": "Pokémon Channel",
     "platform": "GCN",
     "year": 2003,
+    "developer": "Ambrella",
+    "genre": "Life simulation",
     "variants": [
       {
         "label": "(USA)",
@@ -32,6 +34,8 @@
     "title": "Pokémon Colosseum",
     "platform": "GCN",
     "year": 2003,
+    "developer": "Genius Sonority",
+    "genre": "RPG",
     "variants": [
       {
         "label": "(USA)",
@@ -55,6 +59,8 @@
     "title": "Pokémon XD: Gale of Darkness",
     "platform": "GCN",
     "year": 2005,
+    "developer": "Genius Sonority",
+    "genre": "RPG",
     "variants": [
       {
         "label": "(USA)",

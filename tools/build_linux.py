@@ -8,6 +8,7 @@
                           (tools/install_emulators.py); names missing emulator packages
       RetroPocket.sh      starts the library
       app.py ...          Retro Pocket, its catalogue, and the DeSmuME keyboard fix's source
+      frontend/ui/catalog/ the library page (shown with the distribution's WebKitGTK, see setup.sh)
       net_shim.so         keeps the emulators' network play on this computer in online rooms
                           (netguard.py; built from net_shim.c when the build runs on Linux)
       roms/               put your game dumps here
@@ -33,9 +34,9 @@ FOLDER = 'retro-pocket'
 TAR_NAME = 'Retro-Pocket-Linux.tar.gz'
 EXECUTABLE = {'setup.sh', 'RetroPocket.sh'}
 EXTRA = ('ds_input_shim.c', 'net_shim.c', 'requirements.txt', 'setup.sh', 'RetroPocket.sh')
-REQUIRED = ('app.py', 'updater.py', 'build-info.json', 'catalog.json', 'ds_input_shim.c', 'net_shim.c',
+REQUIRED = ('app.py', 'updater.py', 'webui.py', 'build-info.json', 'catalog.json', 'ds_input_shim.c', 'net_shim.c',
             'netguard.py', 'requirements.txt', 'setup.sh', 'RetroPocket.sh', 'roms/README.txt',
-            'tools/install_emulators.py')
+            'tools/install_emulators.py', *(name for name, _ in bundle.page_files()))
 OLDEST_GLIBC = (2, 17)  # The network helper loads into emulators on distributions this old
 
 
@@ -75,6 +76,8 @@ def build(output: Path, helper: bytes = None):
     with tarfile.open(partial, 'w:gz') as tar:
         for name, source in bundle.retro_pocket_files(exclude={'_win32.py'}, extra=EXTRA):
             _add(tar, name, source.read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
+        for name, source in bundle.page_files():
+            _add(tar, name, source.read_bytes(), 0o644)
         # setup.sh installs the cores and AppImages with it, into emulators/.
         _add(tar, 'tools/install_emulators.py', (bundle.ROOT / 'tools' / 'install_emulators.py').read_bytes(), 0o644)
         _add(tar, 'build-info.json', bundle.build_info('linux', TAR_NAME), 0o644)

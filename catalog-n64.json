@@ -4,6 +4,8 @@
     "title": "Pokémon Stadium (Japan)",
     "platform": "N64",
     "year": 1998,
+    "developer": "Nintendo EAD",
+    "genre": "Strategy",
     "variants": [
       {
         "label": "Japan",
@@ -17,6 +19,8 @@
     "title": "Pokémon Snap",
     "platform": "N64",
     "year": 1999,
+    "developer": "HAL Laboratory, Pax Softnica",
+    "genre": "Photography",
     "variants": [
       {
         "label": "USA",
@@ -65,6 +69,8 @@
     "title": "Pokémon Stadium",
     "platform": "N64",
     "year": 2000,
+    "developer": "Nintendo EAD, HAL Laboratory",
+    "genre": "Strategy",
     "players": 4,
     "variants": [
       {
@@ -119,6 +125,8 @@
     "title": "Pokémon Puzzle League",
     "platform": "N64",
     "year": 2000,
+    "developer": "Nintendo Software Technology",
+    "genre": "Puzzle",
     "players": 2,
     "variants": [
       {
@@ -148,6 +156,8 @@
     "title": "Pokémon Stadium 2",
     "platform": "N64",
     "year": 2001,
+    "developer": "Nintendo EAD, HAL Laboratory",
+    "genre": "Strategy",
     "players": 4,
     "variants": [
       {

@@ -4,6 +4,8 @@
     "title": "Pokémon Party mini",
     "platform": "Mini",
     "year": 2001,
+    "developer": "Denyusha",
+    "genre": "Party",
     "variants": [
       {
         "label": "(Europe)",
@@ -27,6 +29,8 @@
     "title": "Pokémon Pinball mini",
     "platform": "Mini",
     "year": 2001,
+    "developer": "Jupiter",
+    "genre": "Pinball",
     "variants": [
       {
         "label": "(USA, Europe)",
@@ -45,6 +49,8 @@
     "title": "Pokémon Puzzle Collection",
     "platform": "Mini",
     "year": 2001,
+    "developer": "Jupiter",
+    "genre": "Puzzle",
     "variants": [
       {
         "label": "(USA, Europe)",
@@ -73,6 +79,8 @@
     "title": "Pokémon Zany Cards",
     "platform": "Mini",
     "year": 2001,
+    "developer": "Denyusha",
+    "genre": "Card game",
     "variants": [
       {
         "label": "(USA, Europe)",
@@ -101,6 +109,8 @@
     "title": "Pichu Bros. mini",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Denyusha",
+    "genre": "Party",
     "variants": [
       {
         "label": "(Japan)",
@@ -114,6 +124,8 @@
     "title": "Pokémon Breeder mini",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Jupiter",
+    "genre": "Virtual pet",
     "variants": [
       {
         "label": "(Japan)",
@@ -127,6 +139,8 @@
     "title": "Pokémon Puzzle Collection Vol. 2",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Jupiter",
+    "genre": "Puzzle",
     "variants": [
       {
         "label": "(Japan)",
@@ -140,6 +154,8 @@
     "title": "Pokémon Race mini",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Jupiter",
+    "genre": "Racing",
     "variants": [
       {
         "label": "(Japan)",
@@ -153,6 +169,8 @@
     "title": "Pokémon Tetris",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Nintendo",
+    "genre": "Puzzle",
     "variants": [
       {
         "label": "(Europe) (En,Fr,De)",
@@ -171,6 +189,8 @@
     "title": "Togepi's Great Adventure",
     "platform": "Mini",
     "year": 2002,
+    "developer": "Jupiter",
+    "genre": "Puzzle",
     "variants": [
       {
         "label": "(Japan)",

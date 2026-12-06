@@ -5,8 +5,10 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 
-# Binary formats (none are tracked yet; listed so they are never converted).
+# Binary formats, listed so they are never converted.
 *.png binary
+*.ico binary
+*.woff2 binary
 *.jpg binary
 *.dll binary
 *.so binary

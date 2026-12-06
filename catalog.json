@@ -4,6 +4,8 @@
     "title": "Pokémon Red",
     "platform": "GB",
     "year": 1998,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 1048576, "sha1": "ea9bcae617fdf159b045185467ae58b2e4a48b9a"}
@@ -14,6 +16,8 @@
     "title": "Pokémon Blue",
     "platform": "GB",
     "year": 1998,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 1048576, "sha1": "d7037c83e1ae5b39bde3c30787637ba1d4c48ce2"}
@@ -24,6 +28,8 @@
     "title": "Pokémon Yellow",
     "platform": "GB",
     "year": 1999,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 1048576, "sha1": "cc7d03262ebfaf2f06772c1a480c7d9d5f4a38e1"}
@@ -34,6 +40,8 @@
     "title": "Pokémon Gold",
     "platform": "GBC",
     "year": 2000,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 2097152, "sha1": "d8b8a3600a465308c9953dfa04f0081c05bdcb94"}
@@ -44,6 +52,8 @@
     "title": "Pokémon Silver",
     "platform": "GBC",
     "year": 2000,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 2097152, "sha1": "49b163f7e57702bc939d642a18f591de55d92dae"}
@@ -54,6 +64,8 @@
     "title": "Pokémon Crystal",
     "platform": "GBC",
     "year": 2001,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA", "size": 2097152, "sha1": "f4cd194bdee0d04ca4eac29e09b8e4e9d818c133"},
@@ -65,6 +77,8 @@
     "title": "Pokémon Ruby",
     "platform": "GBA",
     "year": 2003,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 16777216, "sha1": "f28b6ffc97847e94a6c21a63cacf633ee5c8df1e"},
@@ -77,6 +91,8 @@
     "title": "Pokémon Sapphire",
     "platform": "GBA",
     "year": 2003,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 16777216, "sha1": "3ccbbd45f8553c36463f13b938e833f652b793e4"},
@@ -89,6 +105,8 @@
     "title": "Pokémon FireRed",
     "platform": "GBA",
     "year": 2004,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 16777216, "sha1": "41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc"},
@@ -100,6 +118,8 @@
     "title": "Pokémon LeafGreen",
     "platform": "GBA",
     "year": 2004,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 16777216, "sha1": "574fa542ffebb14be69902d1d36f1ec0a4afd71e"},
@@ -111,6 +131,8 @@
     "title": "Pokémon Emerald",
     "platform": "GBA",
     "year": 2005,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {"label": "USA, Europe", "size": 16777216, "sha1": "f3ae088181bf583e55daf962a92bb46f4f1d07b7"}

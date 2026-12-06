@@ -5,6 +5,8 @@
     "series": "Mario",
     "platform": "N64",
     "year": 1996,
+    "developer": "Nintendo EAD",
+    "genre": "Platformer",
     "variants": [
       {
         "label": "USA",
@@ -34,6 +36,8 @@
     "series": "Mario",
     "platform": "SNES",
     "year": 1990,
+    "developer": "Nintendo EAD",
+    "genre": "Platformer",
     "players": 2,
     "variants": [
       {
@@ -64,6 +68,8 @@
     "series": "Mario",
     "platform": "NDS",
     "year": 2006,
+    "developer": "Nintendo EAD",
+    "genre": "Platformer",
     "players": 2,
     "variants": [
       {
@@ -94,6 +100,8 @@
     "series": "Mario",
     "platform": "NDS",
     "year": 2005,
+    "developer": "Nintendo EAD",
+    "genre": "Racing",
     "players": 8,
     "variants": [
       {
@@ -124,6 +132,8 @@
     "series": "Mario",
     "platform": "NDS",
     "year": 2007,
+    "developer": "Hudson Soft",
+    "genre": "Party",
     "players": 4,
     "variants": [
       {
@@ -174,6 +184,8 @@
     "series": "Mario",
     "platform": "NDS",
     "year": 2008,
+    "developer": "Sega",
+    "genre": "Sports",
     "players": 4,
     "variants": [
       {

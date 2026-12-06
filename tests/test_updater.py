@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -358,10 +359,52 @@ class UpdatesTest(unittest.TestCase):
         updates.pending_file.write_text(json.dumps({'version': '1.0.0'}))
         updates.start()
         self.assertEqual(updates.message, 'Updated to Retro Pocket 1.0.0.')
+        self.assertEqual(updates.previous, ('1.0.0', True))  # The library says so on its page
         updates.pending_file.write_text(json.dumps({'version': '9.0.0'}))
         updates.start()
         self.assertIn("couldn't be installed", updates.message)
+        self.assertEqual(updates.previous, ('9.0.0', False))
         self.assertFalse(updates.pending_file.exists())
+
+    def test_a_download_can_be_cancelled_but_not_the_unpacking(self):
+        updates = updater.Updates(self.root, self.build, enabled=False)
+        updates.state, updates.release = 'available', self.release
+        self.assertFalse(updates.cancel())  # Nothing under way
+        downloading = threading.Event()
+
+        def endless(release, folder, progress):
+            downloading.set()
+            while True:
+                progress(1, 4)
+                time.sleep(0.01)
+        with patch('updater.download', side_effect=endless):
+            updates.install()
+            self.assertTrue(downloading.wait(10))
+            self.assertEqual((updates.state, updates.stage), ('downloading', 'download'))
+            self.assertTrue(updates.cancel())
+            self.assertEqual(self.wait(updates, 'available'), 'available')  # Offered again
+        self.assertEqual((updates.progress, updates.message, updates.stage), (0.0, '', 'download'))
+
+        archive, unpacking, go_on = self.root / 'update.zip', threading.Event(), threading.Event()
+
+        def download(release, folder, progress):
+            progress(4, 4)
+            archive.write_bytes(b'zip')
+            return archive
+
+        def stage(build, release, path):
+            unpacking.set()
+            go_on.wait(10)
+            return self.root / 'new'
+        with patch('updater.download', side_effect=download), patch('updater.stage', side_effect=stage):
+            updates.install()
+            self.assertTrue(unpacking.wait(10))
+            self.assertEqual((updates.state, updates.stage, updates.progress), ('downloading', 'unpack', 1.0))
+            self.assertFalse(updates.cancel())  # Half a new version is never left behind
+            go_on.set()
+            self.assertEqual(self.wait(updates, 'ready'), 'ready')
+        self.assertEqual(updates.new_root, self.root / 'new')
+        self.assertFalse(archive.exists())
 
 
 class LibraryNoticeTest(unittest.TestCase):

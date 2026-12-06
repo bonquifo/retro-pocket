@@ -39,7 +39,7 @@ class EmulatorSession:
         return cls(process, log, job)
 
     @classmethod
-    def for_game(cls, library, game, core_path=None, online=None):
+    def for_game(cls, library, game, core_path=None, online=None, load_slot=None):
         root = library.root.resolve()
         category = root / 'logs' / game['id']
         category.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -49,6 +49,8 @@ class EmulatorSession:
         argv = [sys.executable, '-u', str(script), '--data-dir', str(root), '--', game['id']]
         if core_path:
             argv[3:3] = ['--core', core_path]
+        if load_slot is not None:  # The built-in player starts from this save slot (0-3)
+            argv[3:3] = ['--load-state', str(int(load_slot) + 1)]
         if getattr(library, 'rom_dir', None) is not None:
             argv[3:3] = ['--rom-dir', str(Path(library.rom_dir).resolve())]
         env = None

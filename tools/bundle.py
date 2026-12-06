@@ -62,6 +62,16 @@ def pypi_wheel(package, patterns):
     The SHA-256 is PyPI's own (what pip checks), so the download is verified
     as pip would verify it.
     """
+    return pypi_file(package, patterns, 'bdist_wheel')
+
+
+def pypi_source(package):
+    """(url, size, sha256) of the pinned version's source package on PyPI (for one published without a wheel)."""
+    return pypi_file(package, ['*.tar.gz'], 'sdist')
+
+
+def pypi_file(package, patterns, kind):
+    """(url, size, sha256) of the pinned version's first file of ``kind`` on PyPI matching ``patterns``."""
     import fnmatch
     import urllib.request
     version = pinned(package)
@@ -78,9 +88,9 @@ def pypi_wheel(package, patterns):
         files = json.load(response)['urls']
     for pattern in patterns:
         for file in files:
-            if fnmatch.fnmatchcase(file['filename'], pattern) and file['packagetype'] == 'bdist_wheel':
+            if fnmatch.fnmatchcase(file['filename'], pattern) and file['packagetype'] == kind:
                 return file['url'], file['size'], file['digests']['sha256']
-    raise ValueError(f'{package} {version} has no wheel on PyPI matching {patterns}')
+    raise ValueError(f'{package} {version} has no {kind} on PyPI matching {patterns}')
 
 
 def build_info(kind, asset):
@@ -103,6 +113,24 @@ ROMS_README = ('Put your own game dumps here (any subfolder is fine): .gb, .gbc,
                '.nds, .z64, .min, GameCube and Wii .iso or .rvz, decrypted 3DS .3ds/.cci, Wii U .wua\n'
                'and Switch .nsp/.xci. Retro Pocket recognises them by their contents, so the file\n'
                'names don\'t matter. See README.md.\n')
+
+
+# The library page (webui.py shows it): frontend/ui/catalog without the design tool's sample covers.
+PAGE = 'frontend/ui/catalog'
+PAGE_PARTS = ('index.html', 'css/', 'js/', 'fonts/', 'img/')
+
+
+def page_files():
+    """(name, path) of the library page's files for a build, named by their place in the checkout."""
+    folder = ROOT / PAGE
+    found = []
+    for path in sorted(folder.rglob('*')):
+        relative = path.relative_to(folder).as_posix()
+        if path.is_file() and (relative == PAGE_PARTS[0] or relative.startswith(PAGE_PARTS[1:])):
+            found.append((f'{PAGE}/{relative}', path))
+    if (PAGE + '/index.html') not in dict(found):
+        raise ValueError(f'{PAGE}/index.html is missing')
+    return found
 
 
 def retro_pocket_files(exclude=(), extra=()):
@@ -183,6 +211,27 @@ def add_wheel(out: Archive, wheel: Path, site_packages: str, exclude=()):
             unix = stat.S_IMODE(info.external_attr >> 16) if info.create_system == 3 else 0
             add_python_file(out, site_packages + info.filename, archive.read(info), unix or 0o644)
 
+
+def add_source_package(out: Archive, source: Path, site_packages: str, packages):
+    """Install a pure-Python source package (an sdist .tar.gz) by copying its ``packages`` folders."""
+    import tarfile
+    added = 0
+    with tarfile.open(source) as tar:
+        for member in tar.getmembers():
+            parts = PurePosixPath(member.name).parts
+            if len(parts) < 3 or parts[1] not in packages or not member.isfile() or '..' in parts:
+                continue
+            add_python_file(out, site_packages + '/'.join(parts[1:]), tar.extractfile(member).read())
+            added += 1
+    if not added:
+        raise ValueError(f'{source.name} has none of {packages}')
+
+
+# The library window: pywebview and the packages it needs everywhere, at the versions requirements.txt
+# pins. Each system's build adds what pywebview needs there (pythonnet on Windows, PyObjC on macOS).
+WEBVIEW_WHEELS = [('pywebview', ['*-py3-none-any.whl']), ('bottle', ['*-none-any.whl']),
+                  ('typing_extensions', ['*-py3-none-any.whl'])]
+WEBVIEW_SOURCES = [('proxy_tools', ('proxy_tools',))]  # Published without a wheel; pure Python
 
 # pygame-ce's documentation, examples and tests aren't needed to run.
 PYGAME_EXCLUDE = ('pygame/docs/', 'pygame/examples/', 'pygame/tests/')

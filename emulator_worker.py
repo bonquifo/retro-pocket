@@ -46,9 +46,11 @@ BUILT_IN = {'GB': 'mgba', 'GBC': 'mgba', 'GBA': 'mgba', 'NES': 'mesen', 'SNES': 
 LINK_CORES = {'GB': 'gambatte', 'GBC': 'gambatte', 'GBA': 'gpsp'}
 
 
-def built_in_player(stage, core_path, saves, game, platform, online=None):
+def built_in_player(stage, core_path, saves, game, platform, online=None, load_slot=None):
     argv = [sys.executable, '-u', ROOT / 'handheld_player.py', stage, core_path, saves, game['title'],
             '--platform', platform]
+    if load_slot is not None and not online:
+        argv += ['--load-state', str(load_slot + 1)]  # A save slot picked on the game's page
     env = None
     if online:
         argv += ['--online', json.dumps(online)]
@@ -79,7 +81,7 @@ def _online(online):
     return {'online': online} if online else {}
 
 
-def run_game(library, game_id, core=None, online=None):
+def run_game(library, game_id, core=None, online=None, load_slot=None):
     game = next((g for g in library.games if g['id'] == game_id), None)
     if game is None:
         raise ValueError('Game is not in the catalogue')
@@ -114,7 +116,7 @@ def run_game(library, game_id, core=None, online=None):
                     code = wait(built_in_player(placed, core_path, saves, game, platform, online))
                     n64.export_online_save(saves)
                     return code
-                process = built_in_player(placed, core_path, saves, game, platform, online)
+                process = built_in_player(placed, core_path, saves, game, platform, online, load_slot)
             elif platform == 'NDS':
                 from ds import launch
                 process = launch(placed, game_id, saves, **_online(online))
@@ -139,7 +141,7 @@ def run_game(library, game_id, core=None, online=None):
                     from core import locate_core  # Avoids loading pygame in the worker
                     name = LINK_CORES[platform] if online and platform in LINK_CORES else BUILT_IN[platform]
                     path = locate_core(core if name == 'mgba' else None, name=name)
-                    process = built_in_player(stage, path, saves, game, platform, online)
+                    process = built_in_player(stage, path, saves, game, platform, online, load_slot)
                 elif platform in {'GCN', 'Wii'}:
                     from dolphin_backend import launch
                     process = launch(stage, game_id, saves, **_online(online))
@@ -178,6 +180,7 @@ def main():
     parser.add_argument('--core')
     parser.add_argument('--rom-dir', type=Path)
     parser.add_argument('--online', help='online play settings from the lobby (JSON)')
+    parser.add_argument('--load-state', type=int, metavar='SLOT', help='built-in player: start from save slot 1-4')
     parser.add_argument('game')
     args = parser.parse_args()
     global _room_key
@@ -187,7 +190,8 @@ def main():
         if online:  # Linux: the emulator listens on 127.0.0.1 only (the room carries its traffic)
             import netguard
             netguard.preload(online, args.data_dir.resolve() / '.net-shim')
-        return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core, online)
+        load_slot = args.load_state - 1 if args.load_state else None
+        return run_game(Library(root=args.data_dir, rom_dir=args.rom_dir), args.game, args.core, online, load_slot)
     except Exception as exc:
         traceback.print_exc()
         print(f'RETRO_POCKET_ERROR: {exc}', file=sys.stderr)

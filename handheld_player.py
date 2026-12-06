@@ -31,6 +31,7 @@ os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 import pygame as pg
 
 from controls import C_KEYS, DPAD_KEYS, KEYS, LAYOUT, MOUSE, pad_rects
+import savestates
 from viewport import WindowFrame, draw_fullscreen_icon, fit_rect, open_window, render_text, surface_point
 
 BG, SURFACE = '#121820', '#283546'
@@ -38,6 +39,7 @@ INK, MUTED, ACCENT, DARK, YELLOW = '#f2f6fc', '#bac9da', '#a9ebad', '#123323', '
 W, H = 840, 620
 EXIT_RECT = (670, 12, 144, 40)
 SAVE_INTERVAL = 10
+NOTE_SECONDS = 3  # How long "Saved to slot 2" and the like stay on the status line
 HELP = 'Arrows: D-pad  •  X/Z: A/B  •  Q/W: L/R  •  Enter: Start  •  Right Shift: Select'
 HELP_NO_SHOULDERS = 'Arrows: D-pad  •  X/Z: A/B  •  Enter: Start  •  Right Shift: Select'
 NO_SHOULDER_PLATFORMS = {'GB', 'GBC', 'NES'}  # No L or R button on these.
@@ -161,10 +163,54 @@ def frame_surface(frame):
     return surface.subsurface((0, 0, width, height))
 
 
+class Control:
+    """The library's commands for this game (savestates.py): save, load, reset and focus.
+
+    ``states`` is False during online play, where only focus is taken: a
+    loaded state would leave the other players' games behind.
+    """
+    EVERY = 0.2  # Seconds between looks at the command file
+
+    def __init__(self, save_dir, core_name, platform=None, states=True):
+        self.folder = Path(save_dir)
+        self.core_name, self.platform, self.states = core_name, platform, states
+        # A command already there is from before this game started: never acted on.
+        self.seq = self._seq(savestates.read_json(self.folder / savestates.CONTROL))
+        self.next_check = 0.0
+
+    @staticmethod
+    def _seq(command):
+        seq = command.get('seq') if command else 0
+        return seq if type(seq) is int and seq >= 0 else 0
+
+    def poll(self, now):
+        """The library's next new command, or None."""
+        if now < self.next_check:
+            return None
+        self.next_check = now + self.EVERY
+        command = savestates.read_json(self.folder / savestates.CONTROL)
+        seq = self._seq(command)
+        if seq <= self.seq:
+            return None
+        self.seq = seq
+        return command
+
+    def reply(self, seq, ok=True, message=''):
+        try:
+            savestates.write_json(self.folder / savestates.REPLY, {
+                'seq': seq, 'ok': ok, 'message': message, 'ready': True, 'states': self.states,
+                'pid': os.getpid()})
+        except OSError as exc:
+            print(f'Could not answer the library: {exc}', file=sys.stderr)
+
+
 class Player:
-    def __init__(self, core, title, shoulders=True, system=None, session=None):
+    def __init__(self, core, title, shoulders=True, system=None, session=None, control=None, load_slot=None):
         self.core = core
         self.title = title
+        self.control = control      # Commands from the library (Control), or None
+        self.load_slot = load_slot  # A save slot to load once the game has started
+        self.note, self.note_until = '', 0.0  # The last command's result, shown for a moment
         if system is None:
             system = SYSTEMS['GBA'] if shoulders else SYSTEMS['GB']
         self.system = system
@@ -292,7 +338,9 @@ class Player:
                 self.draw_arrow(rect, ARROWS[button[2:]], pressed, YELLOW)
             else:
                 self.draw_button(rect, self.system.labels.get(button, button.upper()), pressed)
-        status = self.save_status or (self.session.status if self.session else '') or self.audio_status or self.help
+        note = self.note if time.monotonic() < self.note_until else ''
+        status = (self.save_status or note or (self.session.status if self.session else '') or self.audio_status
+                  or self.help)
         self.text(status, self.status_rect, 20, MUTED)
         self.window_frame.draw_grip(self.screen)
         self.window.flip()
@@ -359,9 +407,53 @@ class Player:
                 self.save_status = f'Could not save: {exc}'
                 traceback.print_exc()
 
+    def command(self, command):
+        """Carry out one of the library's commands: (worked, what to say)."""
+        name, slot = command.get('command'), command.get('slot')
+        control = self.control
+        try:
+            if name == 'focus':
+                self.window.focus()
+                return True, ''
+            if name not in savestates.COMMANDS:
+                return False, "Retro Pocket's game window doesn't know that command"
+            if not control.states:
+                return False, "Save states aren't available during online play"
+            if name == 'reset':
+                self.core.reset()
+                self.held_keys.clear()
+                self.held_mouse.clear()
+                return True, 'Game reset'
+            path = savestates.slot_path(control.folder, slot)
+            if name == 'save':
+                savestates.write_file(path, savestates.pack(control.core_name, control.platform,
+                                                            self.core.serialize()))
+                return True, f'Saved to slot {slot + 1}'
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                return False, f'Slot {slot + 1} is empty'
+            self.core.unserialize(savestates.unpack(data, control.core_name))
+            self.held_keys.clear()
+            self.held_mouse.clear()
+            return True, f'Loaded slot {slot + 1}'
+        except (OSError, ValueError, RuntimeError, pg.error) as exc:
+            traceback.print_exc()
+            return False, str(exc)
+
+    def take_commands(self):
+        command = self.control.poll(time.monotonic())
+        if command is None:
+            return
+        ok, message = self.command(command)
+        if message:
+            self.note, self.note_until = message, time.monotonic() + NOTE_SECONDS
+        self.control.reply(self.control.seq, ok, message)
+
     def run(self):
         clock = pg.time.Clock()
         fps = round(self.core.fps)
+        started = False
         while True:
             for event in pg.event.get():
                 if not self.handle_event(event):
@@ -370,6 +462,18 @@ class Player:
                 return
             buttons = self.controls()
             self.step(buttons)
+            if self.control is not None:
+                if not started:
+                    # After the first frame (ParaLLEl N64 restores states only once it has run one):
+                    # load the slot asked for, then tell the library the game is up.
+                    started = True
+                    ok, message = True, ''
+                    if self.load_slot is not None:
+                        ok, message = self.command({'command': 'load', 'slot': self.load_slot})
+                        self.note, self.note_until = message, time.monotonic() + NOTE_SECONDS
+                    self.control.reply(self.control.seq, ok, message)
+                else:
+                    self.take_commands()
             self.draw(buttons)
             clock.tick(fps)
 
@@ -389,10 +493,13 @@ def main(argv=None):
     parser.add_argument('title', metavar='TITLE')
     parser.add_argument('--platform', help='catalogue platform: GB, GBC, GBA, NES, SNES or N64')
     parser.add_argument('--online', help='online play: JSON from the lobby (netplay.py)')
+    parser.add_argument('--load-state', type=int, choices=range(1, savestates.SLOTS + 1), metavar='SLOT',
+                        help='start from this save slot (1-4)')
     args = parser.parse_args(argv)
     try:
         online = json.loads(args.online) if args.online else None
-        play(args.rom, args.core, args.save_dir, args.title, platform=args.platform, online=online)
+        play(args.rom, args.core, args.save_dir, args.title, platform=args.platform, online=online,
+             load_slot=None if args.load_state is None else args.load_state - 1)
     except Exception as exc:
         traceback.print_exc()
         print(f'RETRO_POCKET_ERROR: {exc}', file=sys.stderr)
@@ -433,7 +540,7 @@ def open_core(rom_path, core_path, save_dir, platform, online=None, session=None
                 username=(online or {}).get('name', 'Player'))
 
 
-def play(rom_path, core_path, save_dir, title, shoulders=True, platform=None, online=None):
+def play(rom_path, core_path, save_dir, title, shoulders=True, platform=None, online=None, load_slot=None):
     session = None
     if online:
         import netplay
@@ -452,7 +559,11 @@ def play(rom_path, core_path, save_dir, title, shoulders=True, platform=None, on
         try:
             if session is not None:
                 session.start(core)
-            Player(core, title, system=system, session=session).run()
+            # The library's save, load, reset and focus commands; states only when playing alone.
+            control = Control(save_dir, Path(core_path).name.split('_libretro')[0], platform,
+                              states=session is None)
+            Player(core, title, system=system, session=session, control=control,
+                   load_slot=load_slot if session is None else None).run()
         finally:
             core.save()
     finally:

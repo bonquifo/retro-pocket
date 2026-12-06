@@ -18,6 +18,8 @@ pygame-ce and emulators, as playing a game would:
     them) and report their version or usage; on macOS, Apple's code
     signatures are checked too
   - --launcher PATH: the build's own launcher starts app.py (--help)
+  - --check-ui: the library page opens in the system's web view (in a hidden
+    window), loads its fonts, draws the library and reports no errors
   - --notarized (macOS): the app is notarized, with the ticket stapled, and
     Gatekeeper accepts it; Python, the mGBA core and each emulator are
     signed by the same Developer ID team, with the hardened runtime
@@ -79,6 +81,8 @@ def main(argv=None):
     parser.add_argument('--run-emulators', action='store_true', help='also start each emulator')
     parser.add_argument('--window', action='store_true', help="open a real window, not SDL's dummy one")
     parser.add_argument('--launcher', type=Path, help="the build's launcher, run with --help")
+    parser.add_argument('--check-ui', action='store_true',
+                        help='also open the library page in a hidden web view window (needs a display)')
     parser.add_argument('--expect-version', help='the version the build must report')
     parser.add_argument('--notarized', action='store_true',
                         help='macOS: the app must be Developer ID-signed, notarized and stapled')
@@ -157,6 +161,24 @@ def main(argv=None):
             pg.quit()
         return f'pygame-ce {pg.version.ver}, SDL {".".join(map(str, pg.get_sdl_version()))}, {driver} {size}'
     checks.run('pygame window', window)
+
+    if args.check_ui:
+        def library_page():
+            import json
+            data, roms = scratch / 'ui-data', scratch / 'ui-roms'
+            roms.mkdir(parents=True)
+            result = subprocess.run([sys.executable, str(app_dir / 'app.py'), '--check-ui', '--data-dir', str(data),
+                                     '--roms-dir', str(roms)], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, errors='replace', timeout=180)
+            output = (result.stdout + result.stderr).strip()
+            line = next((line for line in output.splitlines() if line.startswith('UI check: {')), None)
+            if result.returncode or line is None:
+                raise RuntimeError(f'exit {result.returncode}; output: {output[-1500:]!r}')
+            report = json.loads(line[len('UI check: '):])
+            fonts = ', '.join(sorted(report.get('fonts') or ()))
+            return (f"{report.get('games')} games ({report.get('listed')} shown), fonts {fonts}, "
+                    f"{report.get('size')}, {str(report.get('agent'))[:90]}")
+        checks.run('library page', library_page)
 
     if sys.platform == 'darwin':
         def app_icon():

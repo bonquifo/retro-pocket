@@ -5,6 +5,8 @@
     "series": "Kirby",
     "platform": "NES",
     "year": 1993,
+    "developer": "HAL Laboratory",
+    "genre": "Platformer",
     "variants": [
       {
         "label": "USA (Rev 1) (iNES header)",
@@ -19,6 +21,8 @@
     "series": "Kirby",
     "platform": "NDS",
     "year": 2006,
+    "developer": "HAL Laboratory, Flagship",
+    "genre": "Platformer",
     "variants": [
       {
         "label": "USA",
@@ -33,6 +37,8 @@
     "series": "Kirby",
     "platform": "NDS",
     "year": 2008,
+    "developer": "HAL Laboratory",
+    "genre": "Platformer",
     "players": 2,
     "variants": [
       {
@@ -53,6 +59,8 @@
     "series": "Kirby",
     "platform": "NDS",
     "year": 2011,
+    "developer": "HAL Laboratory",
+    "genre": "Action",
     "variants": [
       {
         "label": "USA (En,Fr,Es)",
@@ -72,6 +80,8 @@
     "series": "Kirby",
     "platform": "GCN",
     "year": 2003,
+    "developer": "HAL Laboratory",
+    "genre": "Racing",
     "players": 4,
     "variants": [
       {

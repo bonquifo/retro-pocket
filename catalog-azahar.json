@@ -4,6 +4,8 @@
     "title": "Pokémon X",
     "platform": "3DS",
     "year": 2013,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -18,6 +20,8 @@
     "title": "Pokémon Y",
     "platform": "3DS",
     "year": 2013,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -32,6 +36,8 @@
     "title": "Pokémon Alpha Sapphire",
     "platform": "3DS",
     "year": 2014,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -46,6 +52,8 @@
     "title": "Pokémon Omega Ruby",
     "platform": "3DS",
     "year": 2014,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -60,6 +68,8 @@
     "title": "Pokémon Moon",
     "platform": "3DS",
     "year": 2016,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -74,6 +84,8 @@
     "title": "Pokémon Sun",
     "platform": "3DS",
     "year": 2016,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {
@@ -88,6 +100,8 @@
     "title": "Pokémon Ultra Moon",
     "platform": "3DS",
     "year": 2017,
+    "developer": "Game Freak",
+    "genre": "RPG",
     "players": 2,
     "variants": [
       {

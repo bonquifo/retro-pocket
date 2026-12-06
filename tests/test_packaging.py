@@ -198,6 +198,10 @@ class MacBuildCheckTest(unittest.TestCase):
         self.assertNotIn('_win32.py', members)
         self.assertIn('net_shim.c', members)
         self.assertNotIn('net_shim.so', members)  # Built only when the build runs on Linux
+        for name in ('frontend/ui/catalog/index.html', 'frontend/ui/catalog/js/catalog.js',
+                     'frontend/ui/catalog/css/catalog.css', 'frontend/ui/catalog/fonts/OFL-Anton.txt'):
+            self.assertIn(name, members)  # The library page, and its fonts' licences
+        self.assertFalse([name for name in members if '/assets/' in name or name.endswith('catalog/README.md')])
 
     def test_linux_tarball_carries_the_network_helper_built_for_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,6 +223,66 @@ class MacBuildCheckTest(unittest.TestCase):
             build_windows.verify(path)
         self.assertIn('missing app.py', str(caught.exception))
         self.assertIn('not a 64-bit x86 Windows binary: python/python.exe', str(caught.exception))
+
+    def test_windows_check_allows_dotnet_libraries_and_the_other_webview2_loaders(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def pe(machine, clr=False):
+            data = bytearray(1024)
+            data[:2] = b'MZ'
+            struct.pack_into('<I', data, 0x3C, 0x80)
+            data[0x80:0x86] = b'PE' + bytes(2) + struct.pack('<H', machine)
+            struct.pack_into('<H', data, 0x80 + 24, 0x10b)  # A 32-bit optional header
+            if clr:
+                struct.pack_into('<II', data, 0x80 + 24 + 96 + 14 * 8, 0x2008, 0x48)
+            return bytes(data)
+        site = build_windows.SITE_PACKAGES
+        cases = {
+            site + 'pythonnet/runtime/Python.Runtime.dll': (pe(0x14C, clr=True), True),
+            site + 'webview/lib/runtimes/win-arm64/native/WebView2Loader.dll': (pe(0xAA64), True),
+            site + 'webview/lib/runtimes/win-x86/native/WebView2Loader.dll': (pe(0x14C), True),
+            site + 'webview/lib/x86.dll': (pe(0x14C), False),  # 32-bit code that isn't .NET
+            'emulators/x/arm.dll': (pe(0xAA64), False),
+        }
+        for name, (data, allowed) in cases.items():
+            with self.subTest(name=name):
+                path = tmp / 'windows.zip'
+                out = build_macos.AppZip(path, build_windows.FOLDER)
+                out.file(name, data)
+                out.close()
+                with self.assertRaises(ValueError) as caught:  # Everything else is missing
+                    build_windows.verify(path)
+                self.assertEqual(f'not a 64-bit x86 Windows binary: {name}' in str(caught.exception), not allowed)
+                path.unlink()
+        self.assertIn('missing frontend/ui/catalog/index.html', str(caught.exception))
+        self.assertIn(f'missing {site}webview/__init__.py', str(caught.exception))
+
+    def test_the_page_files_a_build_carries(self):
+        names = [name for name, _ in bundle.page_files()]
+        self.assertIn('frontend/ui/catalog/index.html', names)
+        self.assertIn('frontend/ui/catalog/img/retro-pocket.ico', names)
+        for name in names:
+            relative = name[len('frontend/ui/catalog/'):]
+            self.assertTrue(relative == 'index.html' or relative.startswith(('css/', 'js/', 'fonts/', 'img/')), name)
+        self.assertEqual(len(set(names)), len(names))
+
+    def test_a_source_package_installs_its_package_only(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = tmp / 'tool-1.0.tar.gz'
+        with tarfile.open(source, 'w:gz') as tar:
+            for name, data in (('tool-1.0/setup.py', b'x'), ('tool-1.0/tool/__init__.py', b'X = 1\n'),
+                               ('tool-1.0/tool/sub/a.py', b''), ('tool-1.0/other/b.py', b'')):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        out = bundle.Archive(tmp / 'out.zip', 'App')
+        bundle.add_source_package(out, source, 'site/', ('tool',))
+        out.close()
+        with zipfile.ZipFile(tmp / 'out.zip') as archive:
+            names = {n for n in archive.namelist() if '__pycache__' not in n}
+        self.assertEqual(names, {'App/site/tool/__init__.py', 'App/site/tool/sub/a.py'})
+        with self.assertRaises(ValueError):
+            bundle.add_source_package(bundle.Archive(tmp / 'none.zip', 'App'), source, 'site/', ('missing',))
 
     def test_bytecode_needs_no_timestamp(self):
         compiled = bundle.pyc(b'x = 1\n', 'x.py')

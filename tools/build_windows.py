@@ -9,7 +9,8 @@ the mGBA core's nightly build) and written straight into the zip:
     Retro Pocket/
       Retro Pocket.cmd     starts the library (no console window)
       app.py ...           Retro Pocket and its catalogue
-      python/              relocatable CPython 3.12 with pygame-ce
+      frontend/ui/catalog/ the library page (shown in Edge WebView2, which Windows 10 and 11 have)
+      python/              relocatable CPython 3.12 with pygame-ce and pywebview
       emulators/           libretro cores, melonDS, DeSmuME, Mupen64Plus, Azahar, Dolphin, Cemu
       roms/                put your game dumps here
 
@@ -33,7 +34,10 @@ PYTHON = ('https://github.com/astral-sh/python-build-standalone/releases/downloa
           'cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz', 47497711,
           '8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778')
 # Python packages, at the versions requirements.txt pins (resolved on PyPI at build time).
-WHEELS = [('pygame-ce', ['*-cp312-cp312-win_amd64.whl'])]
+# pywebview reaches WebView2 through pythonnet, which loads .NET with clr_loader (cffi).
+WHEELS = [('pygame-ce', ['*-cp312-cp312-win_amd64.whl']), *bundle.WEBVIEW_WHEELS,
+          ('pythonnet', ['*-none-any.whl']), ('clr_loader', ['*-py3-none-any.whl']),
+          ('cffi', ['*-cp312-cp312-win_amd64.whl']), ('pycparser', ['*-py3-none-any.whl'])]
 SITE_PACKAGES = 'python/Lib/site-packages/'
 # Parts of the standalone Python Retro Pocket doesn't use.
 PYTHON_EXCLUDE = ('include/', 'libs/', 'Scripts/', 'tcl/', 'Lib/test/', 'Lib/idlelib/', 'Lib/turtledemo/',
@@ -41,9 +45,19 @@ PYTHON_EXCLUDE = ('include/', 'libs/', 'Scripts/', 'tcl/', 'Lib/test/', 'Lib/idl
 LAUNCHER = ('@echo off\r\n'
             'rem Start Retro Pocket without a console window. Options are passed on (see app.py --help).\r\n'
             'start "" "%~dp0python\\pythonw.exe" "%~dp0app.py" %*\r\n')
-REQUIRED = ('Retro Pocket.cmd', 'app.py', '_win32.py', 'updater.py', 'build-info.json', 'catalog.json',
+# pywebview looks for its WebView2 loader for every kind of Windows when it loads, and uses this one's.
+OTHER_WINDOWS = tuple(SITE_PACKAGES + f'webview/lib/runtimes/{kind}/' for kind in ('win-arm64', 'win-x86'))
+REQUIRED = ('Retro Pocket.cmd', 'app.py', '_win32.py', 'updater.py', 'webui.py', 'build-info.json', 'catalog.json',
             'python/python.exe', 'python/pythonw.exe',
             'python/Lib/os.py', SITE_PACKAGES + 'pygame/__init__.py', 'roms/README.txt',
+            *(name for name, _ in bundle.page_files()),
+            SITE_PACKAGES + 'webview/__init__.py', SITE_PACKAGES + 'webview/platforms/edgechromium.py',
+            SITE_PACKAGES + 'webview/lib/runtimes/win-x64/native/WebView2Loader.dll',
+            SITE_PACKAGES + 'webview/lib/Microsoft.Web.WebView2.WinForms.dll',
+            SITE_PACKAGES + 'proxy_tools/__init__.py', SITE_PACKAGES + 'bottle.py',
+            SITE_PACKAGES + 'typing_extensions.py', SITE_PACKAGES + 'pythonnet/runtime/Python.Runtime.dll',
+            SITE_PACKAGES + 'clr_loader/ffi/dlls/amd64/ClrLoader.dll', SITE_PACKAGES + 'pycparser/__init__.py',
+            SITE_PACKAGES + '_cffi_backend.cp312-win_amd64.pyd',
             *(f'emulators/{name}/{package.check}' for name, package in emulators.PLATFORMS['windows-x86_64'].items()))
 
 
@@ -69,18 +83,35 @@ def _pe_machine(header: bytes):
     return struct.unpack_from('<H', header, offset + 4)[0]
 
 
+def _dotnet(header: bytes):
+    """Whether a Windows library is a .NET assembly (it has a CLR header): .NET runs it on any processor."""
+    offset, = struct.unpack_from('<I', header, 0x3C)
+    optional = offset + 24
+    if optional + 2 > len(header):
+        return False
+    magic, = struct.unpack_from('<H', header, optional)
+    directories = optional + {0x10b: 96, 0x20b: 112}.get(magic, len(header))
+    if directories + 15 * 8 > len(header):
+        return False
+    rva, size = struct.unpack_from('<II', header, directories + 14 * 8)  # The CLR runtime header
+    return bool(rva and size)
+
+
 def verify(zip_path: Path):
     """Everything is in place, and every program and library is 64-bit x86 Windows code."""
     problems = []
     with zipfile.ZipFile(zip_path) as archive:
         names = {info.filename[len(FOLDER) + 1:]: info for info in archive.infolist()}
-        problems += [f'missing {name}' for name in REQUIRED if name not in names]
         for name, info in names.items():
             if name.lower().endswith(('.exe', '.dll', '.pyd')):
                 with archive.open(info) as file:
-                    machine = _pe_machine(file.read(4096))
-                if machine != 0x8664:
+                    header = file.read(4096)
+                machine = _pe_machine(header)
+                if machine is None:
+                    problems.append(f'not a Windows binary: {name}')
+                elif machine != 0x8664 and not _dotnet(header) and not name.startswith(OTHER_WINDOWS):
                     problems.append(f'not a 64-bit x86 Windows binary: {name}')
+        problems += [f'missing {name}' for name in REQUIRED if name not in names]
     if problems:
         raise ValueError(f'{zip_path.name}:\n  ' + '\n  '.join(problems[:40]))
 
@@ -92,6 +123,8 @@ def build(output: Path):
     python, _ = emulators.cached(*PYTHON, bundle.CACHE)
     wheels = [emulators.cached(*bundle.pypi_wheel(package, patterns), bundle.CACHE)[0]
               for package, patterns in WHEELS]
+    sources = [(emulators.cached(*bundle.pypi_source(package), bundle.CACHE)[0], packages)
+               for package, packages in bundle.WEBVIEW_SOURCES]
     partial = zip_path.with_name(zip_path.name + '.part')
     out = bundle.Archive(partial, FOLDER)
     try:
@@ -100,9 +133,13 @@ def build(output: Path):
         out.file('roms/README.txt', bundle.ROMS_README.replace('\n', '\r\n').encode())
         for name, path in bundle.retro_pocket_files():
             bundle.add_python_file(out, name, path.read_bytes())
+        for name, path in bundle.page_files():
+            out.file(name, path.read_bytes())
         add_python(out, python)
         for wheel in wheels:
             bundle.add_wheel(out, wheel, SITE_PACKAGES, bundle.PYGAME_EXCLUDE)
+        for source, packages in sources:
+            bundle.add_source_package(out, source, SITE_PACKAGES, packages)
         bundle.add_emulators(out, 'windows-x86_64', 'emulators')
     finally:
         out.close()

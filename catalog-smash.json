@@ -5,6 +5,8 @@
     "series": "Smash Bros.",
     "platform": "N64",
     "year": 1999,
+    "developer": "HAL Laboratory",
+    "genre": "Fighting",
     "players": 4,
     "variants": [
       {
@@ -30,6 +32,8 @@
     "series": "Smash Bros.",
     "platform": "GCN",
     "year": 2001,
+    "developer": "HAL Laboratory",
+    "genre": "Fighting",
     "players": 4,
     "variants": [
       {
@@ -65,6 +69,8 @@
     "series": "Smash Bros.",
     "platform": "Wii",
     "year": 2008,
+    "developer": "Sora Ltd., Game Arts",
+    "genre": "Fighting",
     "players": 4,
     "variants": [
       {
@@ -90,6 +96,8 @@
     "series": "Smash Bros.",
     "platform": "Wii U",
     "year": 2014,
+    "developer": "Sora Ltd., Bandai Namco Games",
+    "genre": "Fighting",
     "players": 4,
     "variants": [
       {

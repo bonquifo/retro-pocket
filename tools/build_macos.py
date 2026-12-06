@@ -14,8 +14,9 @@ Mac. Each app is self-contained:
       MacOS/RetroPocket          launcher script (the app's executable)
       MacOS/python3.12           relocatable CPython for this architecture
       Resources/RetroPocket.icns the app icon (tools/app_icon.py)
-      Resources/python/          its standard library, pygame-ce and certifi
-      Resources/app/             Retro Pocket, with its emulators in emulators/
+      Resources/python/          its standard library, pygame-ce, pywebview (with PyObjC) and certifi
+      Resources/app/             Retro Pocket, with its library page in frontend/ui/catalog
+                                 and its emulators in emulators/
 
 As built here, nothing in the app is signed by a developer, so macOS asks
 before the first start (see README.md). tools/sign_macos.py then signs it
@@ -52,7 +53,11 @@ PYTHON = {
 # Python packages, at the versions requirements.txt pins (resolved on PyPI at
 # build time): a universal wheel if there is one, else one for the app's architecture.
 WHEELS = [('pygame-ce', ['*-cp312-cp312-macosx_*_universal2.whl', '*-cp312-cp312-macosx_*_{arch}.whl']),
-          ('certifi', ['*-py3-none-any.whl'])]
+          ('certifi', ['*-py3-none-any.whl']), *bundle.WEBVIEW_WHEELS,
+          # pywebview shows the library page in macOS's WebKit through PyObjC.
+          *((name, ['*-cp312-cp312-macosx_*_universal2.whl', '*-cp312-cp312-macosx_*_{arch}.whl', '*-none-any.whl'])
+            for name in ('pyobjc-core', 'pyobjc-framework-Cocoa', 'pyobjc-framework-Quartz', 'pyobjc-framework-WebKit',
+                         'pyobjc-framework-Security', 'pyobjc-framework-UniformTypeIdentifiers'))]
 
 
 @dataclass(frozen=True)
@@ -148,6 +153,8 @@ def add_python(out: AppZip, archive: Path):
 def add_retro_pocket(out: AppZip):
     for name, path in bundle.retro_pocket_files(exclude=APP_EXCLUDE):
         add_python_file(out, f'Contents/Resources/app/{name}', path.read_bytes())
+    for name, path in bundle.page_files():
+        out.file(f'Contents/Resources/app/{name}', path.read_bytes())
 
 
 def info_plist(target: Target):
@@ -178,7 +185,13 @@ REQUIRED = {  # path in the app: must be executable
     SITE_PACKAGES + 'pygame/__init__.py': False, SITE_PACKAGES + 'certifi/cacert.pem': False,
     'Contents/Resources/app/app.py': False, 'Contents/Resources/app/catalog.json': False,
     'Contents/Resources/app/updater.py': False, 'Contents/Resources/app/build-info.json': False,
-    ICON: False,
+    'Contents/Resources/app/webui.py': False, ICON: False,
+    **{f'Contents/Resources/app/{name}': False for name, _ in bundle.page_files()},
+    **{SITE_PACKAGES + name: False for name in (
+        'webview/__init__.py', 'webview/platforms/cocoa.py', 'proxy_tools/__init__.py', 'bottle.py',
+        'typing_extensions.py', 'objc/__init__.py', 'AppKit/__init__.py', 'Foundation/__init__.py',
+        'WebKit/__init__.py', 'Quartz/__init__.py', 'Security/__init__.py', 'UniformTypeIdentifiers/__init__.py',
+        'PyObjCTools/AppHelper.py')},
 }
 
 
@@ -269,6 +282,8 @@ def build(target: Target, output: Path):
     python, _ = emulators.cached(url, size, sha256, CACHE)
     wheels = [emulators.cached(*bundle.pypi_wheel(package, [p.format(arch=target.arch) for p in patterns]),
                                CACHE)[0] for package, patterns in WHEELS]
+    sources = [(emulators.cached(*bundle.pypi_source(package), CACHE)[0], packages)
+               for package, packages in bundle.WEBVIEW_SOURCES]
     partial = zip_path.with_name(zip_path.name + '.part')
     out = AppZip(partial, app)
     try:
@@ -279,6 +294,8 @@ def build(target: Target, output: Path):
         add_python(out, python)
         for wheel in wheels:
             bundle.add_wheel(out, wheel, SITE_PACKAGES, bundle.PYGAME_EXCLUDE)
+        for source, packages in sources:
+            bundle.add_source_package(out, source, SITE_PACKAGES, packages)
         add_retro_pocket(out)
         out.file('Contents/Resources/app/build-info.json', bundle.build_info('macos', zip_name(target)))
         bundle.add_emulators(out, target.packages, 'Contents/Resources/app/emulators')

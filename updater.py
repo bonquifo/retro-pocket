@@ -533,11 +533,17 @@ def apply(build, new_root: Path, log: Path, relaunch=True, pid=None):
 
 # ----- The library's view ------------------------------------------------------
 
+class _Cancelled(Exception):
+    """The download was cancelled (Updates.cancel)."""
+
+
 class Updates:
     """Update state for the library window: checked in the background, at most once a day.
 
     ``state`` is idle, available, downloading, ready or failed; ``release``
-    is the newer release, ``message`` says what happened last.
+    is the newer release, ``message`` says what happened last. While
+    downloading, ``stage`` is 'download' (``progress`` counts it from 0 to 1)
+    and then 'unpack'; cancel() stops a download, not the unpacking.
     """
 
     def __init__(self, data_dir, build=None, enabled=True, clock=time.time):
@@ -547,8 +553,11 @@ class Updates:
                             and not os.environ.get(DISABLE_ENV))
         self.clock = clock
         self.state, self.release, self.message, self.progress = 'idle', None, '', 0.0
+        self.previous = None  # (version, installed) of the update the previous run started, if any
+        self.stage = 'download'
         self.new_root = None
         self._lock = threading.Lock()
+        self._cancel = threading.Event()
 
     @property
     def cache_file(self):
@@ -578,6 +587,7 @@ class Updates:
         except (OSError, ValueError):
             return ''
         target = pending.get('version') if isinstance(pending, dict) else None
+        self.previous = (target, target == self.build.version) if isinstance(target, str) else None
         if target == self.build.version:
             return f'Updated to Retro Pocket {target}.'
         return f"The update to Retro Pocket {target} couldn't be installed. Log: {self.log_file}"
@@ -616,20 +626,38 @@ class Updates:
         with self._lock:
             if self.state not in ('available', 'failed') or self.release is None:
                 return
-            self.state, self.progress = 'downloading', 0.0
+            self.state, self.progress, self.stage = 'downloading', 0.0, 'download'
+            self._cancel.clear()
         threading.Thread(target=self._install, name='update-download', daemon=True).start()
+
+    def cancel(self):
+        """Stop a download that is under way: the update is offered again. True if it will stop."""
+        with self._lock:
+            if self.state != 'downloading' or self.stage != 'download':
+                return False
+            self._cancel.set()
+            return True
 
     def _install(self):
         def progress(done, total):
+            if self._cancel.is_set():
+                raise _Cancelled()
             self.progress = done / total if total else 0.0
         try:
             folder = self.data_dir / 'updates'
             archive = download(self.release, folder, progress)
             try:
+                with self._lock:
+                    if self._cancel.is_set():
+                        raise _Cancelled()
+                    self.stage = 'unpack'
                 self.new_root = stage(self.build, self.release, archive)
             finally:
                 archive.unlink(missing_ok=True)
             self.state = 'ready'
+        except _Cancelled:
+            with self._lock:
+                self.state, self.progress, self.message, self.stage = 'available', 0.0, '', 'download'
         except Exception as exc:
             print(f'Update failed: {exc}', file=sys.stderr)
             self.message, self.state = f'Update failed: {exc}', 'failed'
