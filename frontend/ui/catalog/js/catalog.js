@@ -973,6 +973,15 @@ RPApp.start(function () {
       .map(function (s) { return s.short; }).join(", ");
   }
 
+  /* A console keeps its own colour band: "Section 01 · Nintendo, 1985" */
+  function consoleBand(s, n, headingId) {
+    const idx = SYS.indexOf(s) + 1;
+    return '<header class="band" style="' + sysStyle(s) + '">' +
+      '<div class="band-title"><p class="band-kicker">' + (idx ? "Section " + String(idx).padStart(2, "0") + " · " : "") + esc(s.maker) + (s.year ? ", " + s.year : "") + '</p><h2 class="band-name" id="' + headingId + '">' + esc(s.name) + "</h2></div>" +
+      '<dl class="band-facts"><div><dt>Games</dt><dd>' + n + "</dd></div><div><dt>Emulator</dt><dd>" + esc(s.core) + "</dd></div></dl>" +
+    "</header>";
+  }
+
   function sectionHead(tab, list) {
     const n = list.length;
     const games = n + (n === 1 ? " game" : " games");
@@ -980,15 +989,7 @@ RPApp.start(function () {
       return '<header class="all-head"><h2 class="all-name" id="h-sec">' + (state.favOnly ? "Favorites" : "All games") + "</h2>" +
         '<p class="all-count">' + games + " · sorted by " + esc(mode().by) + "</p></header>";
     }
-    if (state.sort === "console") {
-      /* A console keeps its own colour band: "Section 01 · Nintendo, 1985" */
-      const s = RPx.sysById[tab.key] || sysOf({ sys: tab.key });
-      const idx = String(SYS.indexOf(s) + 1).padStart(2, "0");
-      return '<header class="band" style="' + sysStyle(s) + '">' +
-        '<div class="band-title"><p class="band-kicker">Section ' + idx + " · " + esc(s.maker) + (s.year ? ", " + s.year : "") + '</p><h2 class="band-name" id="h-sec">' + esc(s.name) + "</h2></div>" +
-        '<dl class="band-facts"><div><dt>Games</dt><dd>' + n + "</dd></div><div><dt>Emulator</dt><dd>" + esc(s.core) + "</dd></div></dl>" +
-      "</header>";
-    }
+    if (state.sort === "console") return consoleBand(RPx.sysById[tab.key] || sysOf({ sys: tab.key }), n, "h-sec");
     /* Every other grouping gets the same band in ink, labelled with what the group is */
     return '<header class="band band-ink">' +
       '<div class="band-title"><p class="band-kicker">' + esc(mode().kicker) + " · " + games + '</p><h2 class="band-name" id="h-sec">' + esc(tab.label) + "</h2></div>" +
@@ -1000,14 +1001,29 @@ RPApp.start(function () {
     const tab = currentTab();
     if (state.tab !== "all" && !tab) state.tab = "all";
     const list = flatVisible();
-    /* Show the console on each card unless the whole grid is one console */
-    const showSys = !(tab && state.sort === "console");
-    els.sections.innerHTML = list.length
-      ? '<section class="' + (tab ? "sys-section" : "all-section") + '" aria-labelledby="h-sec">' +
-          sectionHead(tab, list) +
-          '<ul class="cards">' + list.map(function (g) { return cardHTML(g, showSys); }).join("") + "</ul>" +
-        "</section>"
-      : "";
+    if (!tab && state.sort === "console") {
+      /* All games by console: each console in its own section under its colour band, in the same order */
+      const groups = [];
+      list.forEach(function (g) {
+        const last = groups[groups.length - 1];
+        if (last && last.sys === g.sys) last.games.push(g); else groups.push({ sys: g.sys, games: [g] });
+      });
+      els.sections.innerHTML = groups.map(function (group, i) {
+        return '<section class="sys-section" aria-labelledby="h-sec-' + i + '">' +
+            consoleBand(RPx.sysById[group.sys] || sysOf({ sys: group.sys }), group.games.length, "h-sec-" + i) +
+            '<ul class="cards">' + group.games.map(function (g) { return cardHTML(g, false); }).join("") + "</ul>" +
+          "</section>";
+      }).join("");
+    } else {
+      /* Show the console on each card unless the whole grid is one console */
+      const showSys = !(tab && state.sort === "console");
+      els.sections.innerHTML = list.length
+        ? '<section class="' + (tab ? "sys-section" : "all-section") + '" aria-labelledby="h-sec">' +
+            sectionHead(tab, list) +
+            '<ul class="cards">' + list.map(function (g) { return cardHTML(g, showSys); }).join("") + "</ul>" +
+          "</section>"
+        : "";
+    }
     els.empty.hidden = list.length > 0;
     if (!list.length) renderEmpty(); else els.empty.innerHTML = "";
   }

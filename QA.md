@@ -264,3 +264,13 @@ The owner asked for the full catalogue to go: Retro Pocket only supports the gam
 | The classic window | Drawn off-screen: no My games / Full catalogue switch and no "C" hint; C does nothing; an empty series says to put game files in the games folder. |
 | Options and saved settings | `--all` is gone from `app.py --help` but still accepted, so an old shortcut that passes it starts as usual. A `library-state.json` saved with the full catalogue on opens on your games, and the setting is dropped the next time it is saved (`tests/test_webui.py`). |
 | Tests | 431 tests pass (15 skipped), pyflakes clean. `tests/smoke_real.py` (Linux X11) now checks the resized window's hitboxes on a series tab, since one ROM makes one tile; not run here. |
+
+## Each console under its own colour (2026-12-06, Windows 11)
+
+The owner missed the design's coloured console headings ("Section 01 · Nintendo, 1985", one colour per console) when Retro Pocket opened: they showed only after picking a console, and "All" was one grid under a plain "All games" heading. Sorted by console, "All" now shows each console as its own section under its coloured heading, the same heading as when it is picked.
+
+| Check | Result |
+| --- | --- |
+| The owner's library, in the real window | Retro Pocket's hidden window with a copy of their data folder (their ROM folder read in place, nothing changed): 12 sections, Section 01 Game Boy to Section 12 Switch, each in its console's colour, holding all 47 games in the same order; headings have their own ids and label their sections. The same colours in light and dark mode, and the tabs and Sort menu keep their colour squares. |
+| Other views | Sorted by year (and the other sorts), "All" keeps its one "All games" heading with each card's console. Favorites with none starred shows its message; picking DS shows its one heading with its 16 games. A game's page counts through all games in order (6 / 47, then 7 / 47), and Back returns to its card. No page errors. |
+| Tests | 431 tests pass (15 skipped), pyflakes clean. |
