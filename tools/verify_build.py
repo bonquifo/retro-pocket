@@ -167,13 +167,22 @@ def main(argv=None):
             import json
             data, roms = scratch / 'ui-data', scratch / 'ui-roms'
             roms.mkdir(parents=True)
-            result = subprocess.run([sys.executable, str(app_dir / 'app.py'), '--check-ui', '--data-dir', str(data),
-                                     '--roms-dir', str(roms)], stdin=subprocess.DEVNULL, capture_output=True,
-                                    text=True, errors='replace', timeout=180)
-            output = (result.stdout + result.stderr).strip()
+            # The output goes to a file, not a pipe: the web view's own helper processes may keep a pipe
+            # open after the app has finished. pywebview's log is kept, for a check that fails.
+            log = scratch / 'ui-check.log'
+            env = dict(os.environ, PYWEBVIEW_LOG='debug')
+            with open(log, 'wb') as out:
+                try:
+                    result = subprocess.run([sys.executable, str(app_dir / 'app.py'), '--check-ui', '--data-dir',
+                                             str(data), '--roms-dir', str(roms)], stdin=subprocess.DEVNULL,
+                                            stdout=out, stderr=subprocess.STDOUT, env=env, timeout=240)
+                    code = result.returncode
+                except subprocess.TimeoutExpired:
+                    code = 'none, still running after 240 s'
+            output = log.read_text(encoding='utf-8', errors='replace').strip()
             line = next((line for line in output.splitlines() if line.startswith('UI check: {')), None)
-            if result.returncode or line is None:
-                raise RuntimeError(f'exit {result.returncode}; output: {output[-1500:]!r}')
+            if code or line is None:
+                raise RuntimeError(f'exit {code}; output:' + chr(10) + output[-6000:])
             report = json.loads(line[len('UI check: '):])
             fonts = ', '.join(sorted(report.get('fonts') or ()))
             return (f"{report.get('games')} games ({report.get('listed')} shown), fonts {fonts}, "

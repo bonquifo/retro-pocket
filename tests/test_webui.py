@@ -554,6 +554,23 @@ class EventsTest(BackendCase):
         self.assertEqual(event['action'], {'label': 'Show log', 'open': 'update-log'})
         self.assertIn('still v1.0.0', event['message'])
 
+    def test_closing_the_window_from_the_app(self):
+        # On a Mac the event loop is woken after the close, or the program stays running with no window
+        calls = []
+
+        class Window:
+            def destroy(self):
+                calls.append('destroy')
+        for mac, expected in ((True, ['destroy', 'wake']), (False, ['destroy'])):
+            calls.clear()
+            backend = self.make_backend()
+            backend.window = Window()
+            with patch.object(webui.compat, 'MACOS', mac), \
+                    patch('webui.wake_mac_app', lambda: calls.append('wake')):
+                backend.close_window()
+            self.assertTrue(backend.quit.is_set())
+            self.assertEqual(calls, expected)
+
 
 class UpdateTest(BackendCase):
     def setUp(self):

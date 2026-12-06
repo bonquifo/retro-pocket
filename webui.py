@@ -372,6 +372,8 @@ class Backend:
         if window is not None:
             try:
                 window.destroy()
+                if compat.MACOS:
+                    wake_mac_app()
             except Exception:
                 traceback.print_exc()
 
@@ -1249,6 +1251,23 @@ def load_webview():
     return webview, gui
 
 
+def wake_mac_app():
+    """After the page closes its own window on a Mac: let the app's event loop end.
+
+    pywebview ends it with -[NSApplication stop:] once the last window has closed, from a queued call.
+    Apple's documentation for stop: says the app checks for it only after it dispatches an actual event,
+    and a window closed without a click (to update, or after the start-up check) brings none: the
+    program would stay running with no window. So, queued behind the close, post an event."""
+    import AppKit
+    from PyObjCTools import AppHelper
+
+    def post():
+        event = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+            getattr(AppKit, 'NSEventTypeApplicationDefined', 15), (0.0, 0.0), 0, 0.0, 0, None, 0, 0, 0)
+        AppKit.NSApplication.sharedApplication().postEvent_atStart_(event, False)
+    AppHelper.callAfter(post)
+
+
 def window_size(webview):
     try:
         screen = webview.screens[0]
@@ -1260,7 +1279,13 @@ def window_size(webview):
 
 def run(library, core_path=None, *, show_all=False, download_covers=True, check_updates=True, check=False):
     """Show the library in its window until it closes; the exit status. Unavailable: use the classic window."""
+    if check:
+        # The start-up check must end by itself: should it ever hang, say where, and stop
+        import faulthandler
+        faulthandler.dump_traceback_later(READY_TIMEOUT + 90, exit=True)
     webview, gui = load_webview()
+    if check:
+        print(f'UI check: opening the page in a hidden window ({gui or sys.platform})', file=sys.stderr)
     backend = Backend(library, core_path, show_all=show_all, download_covers=download_covers,
                       check_updates=check_updates)
     server = Server(backend).start()
@@ -1276,6 +1301,7 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
         def watch():
             if backend.ready.wait(READY_TIMEOUT):
                 if check:
+                    print('UI check: the page reported in; closing the window', file=sys.stderr)
                     backend.close_window()
                 return
             if not backend.quit.is_set():
@@ -1294,6 +1320,7 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
         backend.close()
         server.stop()
     if check:
+        print('UI check: the window closed', file=sys.stderr)
         return check_result(backend)
     if backend.timed_out:
         raise Unavailable("the library page didn't start")
