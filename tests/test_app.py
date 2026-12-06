@@ -10,6 +10,7 @@ except ImportError:
 
 if pygame is not None:
     from app import App, locate_core
+from support import Collection
 
 
 @unittest.skipIf(pygame is None, 'pygame-ce not installed')
@@ -63,33 +64,9 @@ class AppTest(unittest.TestCase):
         app.draw()
         self.assertEqual(flip.call_count, 4)
 
-    def test_catalogue_only_search_cannot_import_or_play(self):
-        class MixedLibrary:
-            games = [{'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998},
-                     {'id': 'violet', 'title': 'Pokémon Violet', 'platform': 'Switch', 'year': 2022,
-                      'unavailable': 'No Switch backend'}]
-
-        app = App(MixedLibrary(), show_all=True)
-        try:
-            app.draw()
-            app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SLASH))
-            app.event(pygame.event.Event(pygame.TEXTINPUT, text='violet'))
-            app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
-            self.assertEqual(app.game['id'], 'violet')
-            app.draw()
-            self.assertNotIn('Import ROM', app.actions)
-            self.assertNotIn('Play', app.actions)
-            app.play()
-            self.assertEqual(app.status, 'No Switch backend')
-        finally:
-            pygame.quit()
-
     def test_catalogue_can_be_rendered_and_navigated_without_a_display(self):
-        class EmptyLibrary:
-            games = [{'id': 'red', 'title': 'Pokemon Red', 'platform': 'GB', 'year': 1998},
-                     {'id': 'gold', 'title': 'Pokemon Gold', 'platform': 'GBC', 'year': 2000}]
-
-        app = App(EmptyLibrary(), show_all=True)
+        app = App(Collection([{'id': 'red', 'title': 'Pokemon Red', 'platform': 'GB', 'year': 1998},
+                              {'id': 'gold', 'title': 'Pokemon Gold', 'platform': 'GBC', 'year': 2000}]))
         try:
             app.draw()
             app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN))
@@ -99,12 +76,9 @@ class AppTest(unittest.TestCase):
             pygame.quit()
 
     def test_short_numbers_match_titles_not_years_and_headings_count_games(self):
-        class Library:
-            games = [{'id': 's1', 'title': 'Pokémon Stadium', 'platform': 'N64', 'year': 2000},
-                     {'id': 's2', 'title': 'Pokémon Stadium 2', 'platform': 'N64', 'year': 2001},
-                     {'id': 'snap', 'title': 'Pokémon Snap', 'platform': 'N64', 'year': 1999}]
-
-        app = App(Library(), show_all=True)
+        app = App(Collection([{'id': 's1', 'title': 'Pokémon Stadium', 'platform': 'N64', 'year': 2000},
+                              {'id': 's2', 'title': 'Pokémon Stadium 2', 'platform': 'N64', 'year': 2001},
+                              {'id': 'snap', 'title': 'Pokémon Snap', 'platform': 'N64', 'year': 1999}]))
         self.addCleanup(pygame.quit)
         for query, expected in (('stadium 2', ['s2']), ('200', ['s1', 's2']),
                                 ('1999', ['snap']), ('n64 199', ['snap'])):
@@ -143,12 +117,10 @@ class AppTest(unittest.TestCase):
         self.assertEqual(app.status, 'Returned from emulator.')
 
     def test_games_are_split_into_categories_switched_by_tab_or_click(self):
-        class Library:
-            games = [{'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998},
-                     {'id': 'snap', 'title': 'Pokémon Snap', 'platform': 'N64', 'year': 1999},
-                     {'id': 'sm64', 'title': 'Super Mario 64', 'series': 'Mario', 'platform': 'N64', 'year': 1996}]
-
-        app = App(Library(), show_all=True)
+        app = App(Collection([{'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998},
+                              {'id': 'snap', 'title': 'Pokémon Snap', 'platform': 'N64', 'year': 1999},
+                              {'id': 'sm64', 'title': 'Super Mario 64', 'series': 'Mario', 'platform': 'N64',
+                               'year': 1996}]))
         self.addCleanup(pygame.quit)
         self.assertEqual(app.categories, ['Pokémon', 'Mario'])
         self.assertEqual([g['id'] for g in app.visible], ['red', 'snap'])
@@ -169,7 +141,8 @@ class AppTest(unittest.TestCase):
         app.event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos))
         self.assertEqual(app.category, 'Mario')
 
-    def test_my_games_by_default_and_c_shows_the_full_catalogue(self):
+    def test_only_games_in_the_rom_folder_are_listed(self):
+        from pathlib import Path
         from unittest.mock import Mock
         owned = {'red', 'plat'}
 
@@ -185,39 +158,54 @@ class AppTest(unittest.TestCase):
             def found(self, game):
                 return Path('/roms/x') if game['id'] in owned else None
 
-        from pathlib import Path
         app = App(Library())
         self.addCleanup(pygame.quit)
         self.assertEqual([g['id'] for g in app.visible], ['red', 'plat'])
         app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
-        app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c, mod=0))
-        # Full catalogue keeps the selection and adds unowned and catalogue-only games.
-        self.assertEqual([g['id'] for g in app.visible], ['red', 'blue', 'plat', 'violet'])
         self.assertEqual(app.game['id'], 'plat')
-        app.draw()
-        self.assertIn('view:all', app.actions)
-        self.assertIn('Play', app.actions)
-        # An unowned game offers no Play (or import): its ROM goes in the ROM folder.
-        app.select(1)
-        app.draw()
-        self.assertNotIn('Play', app.actions)
-        self.assertNotIn('Import ROM', app.actions)
-        app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0))
-        self.assertEqual(app.status, 'This game is not in your collection.')
-        app.select(2)
+        # No other view to switch to: C (once the full catalogue) leaves the list as it is
         app.event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c, mod=0))
         self.assertEqual([g['id'] for g in app.visible], ['red', 'plat'])
-        # A game added to the ROM folder later joins the collection without restarting.
+        texts = []
+        original = app.text
+        app.text = lambda text, *a, **k: (texts.append(text), original(text, *a, **k))
+        app.draw()
+        self.assertIn('Play', app.actions)
+        self.assertFalse([name for name in app.actions if name.startswith('view:')])
+        self.assertFalse([text for text in texts if 'catalogue' in text.lower() or 'C:' in text])
+        # A search finds only what is in the ROM folder
+        for query in ('blue', 'violet'):
+            with self.subTest(query=query):
+                app.query = query
+                app.filter_games()
+                self.assertEqual(app.visible, [])
+        app.query = ''
+        app.filter_games()
+        app.select(1)
+        # A game added to the ROM folder later joins the list without restarting
         owned.add('blue')
         app.refresh()
         self.assertEqual([g['id'] for g in app.visible], ['red', 'blue', 'plat'])
         self.assertEqual(app.game['id'], 'plat')
 
+    def test_an_empty_collection_says_where_games_go(self):
+        app = App(type('Library', (), {'games': [{'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB',
+                                                   'year': 1998}]})())
+        self.addCleanup(pygame.quit)
+        self.assertEqual(app.visible, [])
+        texts = []
+        original = app.text
+        app.text = lambda text, *a, **k: (texts.append(text), original(text, *a, **k))
+        app.wrapped = lambda text, *a, **k: (texts.append(text), 0)[1]
+        app.draw()
+        self.assertIn('No Pokémon games in your collection yet.', texts)
+        self.assertIn('Put your game files in the games folder and open Retro Pocket again.', texts)
+
     def test_grid_is_grouped_by_system_and_arrows_move_in_two_dimensions(self):
         games = [{'id': f'gb{i}', 'title': f'GB {i}', 'platform': 'GB', 'year': 1998} for i in range(6)]
         games += [{'id': 'nds0', 'title': 'DS 0', 'platform': 'NDS', 'year': 2007}]
         games.insert(2, {'id': 'gba0', 'title': 'GBA 0', 'platform': 'GBA', 'year': 2003})
-        app = App(type('Catalogue', (), {'games': games})(), show_all=True)
+        app = App(Collection(games))
         self.addCleanup(pygame.quit)
         ids = [g['id'] for g in app.visible]
         self.assertEqual(ids, ['gb0', 'gb1', 'gb2', 'gb3', 'gb4', 'gb5', 'gba0', 'nds0'])

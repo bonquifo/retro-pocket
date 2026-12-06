@@ -59,8 +59,7 @@ def fold(text):
 
 
 class App:
-    def __init__(self, library, core_path=None, *, show_all=False, download_covers=False, check_updates=False,
-                 launch_screen=False):
+    def __init__(self, library, core_path=None, *, download_covers=False, check_updates=False, launch_screen=False):
         self.library, self.core_path = library, core_path
         pg.display.init()
         pg.font.init()
@@ -90,9 +89,7 @@ class App:
         # Categories in catalogue order; the Pokémon catalogue loads first.
         self.categories = list(dict.fromkeys(series(g) for g in library.games)) or [DEFAULT_SERIES]
         self.category = self.categories[0]
-        # By default only games the owner has (found in the ROM folder);
-        # C switches to the full catalogue.
-        self.show_all = show_all
+        # Only the games the owner has (found in the ROM folder) are listed.
         self.owned_ids, self.cover_paths = set(), {}
         root = getattr(library, 'root', None)
         # Box art from covers-index.json, cached under the data directory.
@@ -170,7 +167,7 @@ class App:
                     self.box_art.request(game)
 
     def listed(self, game):
-        return self.show_all or game['id'] in self.owned_ids
+        return game['id'] in self.owned_ids
 
     def category_count(self, name):
         return sum(1 for g in self.library.games if series(g) == name and self.listed(g))
@@ -444,19 +441,10 @@ class App:
             r = self.pill('tab:' + name, f'{name}  {self.category_count(name)}', x, TABS_Y,
                           name == self.category, lambda name=name: self.set_category(name))
             x = r.right + 8
-        # View switch, right-aligned with the search field and full-screen button.
-        labels = (('view:mine', 'My games', False), ('view:all', 'Full catalogue', True))
-        widths = [self.fonts[20].size(label)[0] + 26 for _, label, _ in labels]
-        x = FULLSCREEN_RECT.right - sum(widths) - 6
-        for (name, label, everything), width in zip(labels, widths):
-            self.pill(name, label, x, TABS_Y, self.show_all == everything,
-                      lambda everything=everything: self.set_view(everything))
-            x += width + 6
         self.box(GRID_CARD, CARD)
         self.box(DETAIL_CARD, CARD)
         self.draw_grid()
-        other = 'my games' if self.show_all else 'all games'
-        self.text(f'Arrows: browse  •  Enter: play  •  Tab: series  •  C: {other}',
+        self.text('Arrows: browse  •  Enter: play  •  Tab: series',
                   GRID_VIEW.x, 546, size=20, color=MUTED, width=GRID_VIEW.w)
         self.draw_details()
 
@@ -492,18 +480,6 @@ class App:
         # Art keeps its own shape and stands on a shelf, so captions line up.
         cover_rect = art.get_rect(midbottom=(r.x + TILE_W // 2, r.y + COVER_H))
         self.screen.blit(art, cover_rect)
-        if game['id'] not in self.owned_ids:
-            # Full catalogue: dim what can't be played from here right now.
-            shade = pg.Surface(cover_rect.size, pg.SRCALPHA)
-            shade.fill((10, 14, 20, 150 if game.get('unavailable') else 95))
-            self.screen.blit(shade, cover_rect)
-            badge = 'NOT PLAYABLE' if game.get('unavailable') else 'NOT OWNED'
-            # Over the system strip: the heading already names the system,
-            # and the label (the game's name) stays readable.
-            band = pg.Rect(r.x + 4, cover_rect.y + 4, TILE_W - 8, 20)
-            self.box(band, '#0b0f14', radius=5)
-            label = render_text(self.fonts[20], badge, MUTED)
-            self.screen.blit(label, label.get_rect(center=band.center))
         selected = i == self.index
         if selected:
             pg.draw.rect(self.screen, ACCENT, cover_rect.inflate(8, 8), width=3, border_radius=6)
@@ -532,13 +508,12 @@ class App:
             hint = ('Press Tab for other series or Esc to reset the search.' if len(self.categories) > 1
                     else 'Press Esc to reset the search.')
             self.wrapped(hint, x, y + 30, width=width)
-        elif self.show_all:
-            self.text(f'The catalogue has no {self.category} games.', x, y, width=width)
         elif self.scanning:
             self.text(LOADING, x, y, width=width)
         else:
             self.text(f'No {self.category} games in your collection yet.', x, y, width=width)
-            self.wrapped('Press C to browse the full catalogue.', x, y + 30, width=width)
+            self.wrapped('Put your game files in the games folder and open Retro Pocket again.', x, y + 30,
+                         width=width)
 
     def draw_details(self):
         game = self.game
@@ -552,11 +527,7 @@ class App:
                   size=20, color=ACCENT, width=DW)
         y = self.wrapped(game['title'], DX, art.bottom + 34, size=29, color=INK, max_lines=2) + 4
         bottom = DETAIL_CARD.bottom - 12
-        if game.get('unavailable'):
-            self.text('Catalogue only — not playable here', DX, y, size=20, color=ACCENT, width=DW)
-            self.wrapped(game['unavailable'], DX, y + 24, max_lines=max(1, (bottom - y - 24) // 22))
-            return
-        path = getattr(self.library, 'path', None)
+        path =getattr(self.library, 'path', None)
         found = getattr(self.library, 'found', lambda game: None)(game)
         installed = bool(path and path(game).is_file())
         # Plain status only: where games are stored is never shown.
@@ -681,18 +652,6 @@ class App:
             return
         self.category = name
         self.filter_games()
-        self.status = ''
-
-    def set_view(self, everything):
-        """Switch between the owner's games and the full catalogue."""
-        if everything == self.show_all:
-            return
-        self.show_all = everything
-        selected = self.game['id'] if self.visible else None
-        self.filter_games()
-        ids = [g['id'] for g in self.visible]
-        if selected in ids:
-            self.show(ids.index(selected))
         self.status = ''
 
     def start_search(self):
@@ -839,8 +798,6 @@ class App:
                     self.navigate(event.key)
                 elif event.key == pg.K_RETURN:
                     self.play()
-                elif event.key == pg.K_c:
-                    self.set_view(not self.show_all)
                 elif event.key == pg.K_o:
                     self.open_online()
         elif event.type == pg.MOUSEWHEEL:
@@ -973,7 +930,9 @@ def main():
     parser.add_argument('--data-dir', type=Path, help='override the default data directory')
     parser.add_argument('--roms-dir', type=Path,
                         help='folder to scan for game dumps (default: $RETRO_POCKET_ROMS or ./roms)')
-    parser.add_argument('--all', action='store_true', help='start on the full catalogue, not just your games')
+    # Retro Pocket lists only the games in your ROM folder; --all (once the full catalogue) is still
+    # accepted so an old shortcut that passes it keeps working
+    parser.add_argument('--all', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--no-cover-downloads', action='store_true',
                         help="don't download box art; use your own pictures and generated covers")
     parser.add_argument('--no-update-check', action='store_true',
@@ -983,11 +942,11 @@ def main():
     parser.add_argument('--update', action='store_true',
                         help='install the newest release now, without opening the library, and exit')
     parser.add_argument('--classic', action='store_true',
-                        help='open the classic library window instead of the catalogue page '
+                        help='open the classic library window instead of the new one '
                              '(also $RETRO_POCKET_CLASSIC=1)')
     parser.add_argument('--check-ui', action='store_true',
-                        help='open the catalogue page in a hidden window, check that it starts with its fonts '
-                             'and without errors, and exit')
+                        help='open the library in a hidden window, check that it starts with its fonts, '
+                             'a cover picture and no errors, and exit')
     parser.add_argument('--version', action='store_true', help='print the version and exit')
     args = parser.parse_args()
     if args.version:
@@ -1008,15 +967,14 @@ def main():
                 print(f'UI check: {exc}', file=sys.stderr)
                 return 1
         if not args.classic and os.environ.get('RETRO_POCKET_CLASSIC') != '1':
-            # The catalogue page, in a web view; the classic window where there is none.
+            # The library built into the window by the system's web view; the classic window where there is none
             import webui
             try:
-                return webui.run(library, args.core, show_all=args.all,
-                                 download_covers=not args.no_cover_downloads,
+                return webui.run(library, args.core, download_covers=not args.no_cover_downloads,
                                  check_updates=not args.no_update_check)
             except webui.Unavailable as exc:
                 print(f'Opening the classic library window: {exc}', file=sys.stderr)
-        App(library, args.core, show_all=args.all, download_covers=not args.no_cover_downloads,
+        App(library, args.core, download_covers=not args.no_cover_downloads,
             check_updates=not args.no_update_check, launch_screen=not args.no_launch_screen).run()
     except (OSError, ValueError, pg.error) as e:
         _report(f'Retro Pocket: {e}', windowless and not args.update)  # --update runs unattended

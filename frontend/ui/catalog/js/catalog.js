@@ -31,7 +31,6 @@ RPApp.start(function () {
     sun:    '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6L6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/>',
     down:   '<path d="M6 9l6 6 6-6"/>',
     list:   '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
-    grid:   '<rect x="4" y="4" width="6.5" height="6.5" rx=".5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx=".5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx=".5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx=".5"/>',
     online: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z"/>',
     folder: '<path d="M3.5 6.5h6l2 2h9v10h-17z"/>',
     copy:   '<rect x="8.5" y="8.5" width="11" height="11" rx="1"/><path d="M15.5 8.5v-4h-11v11h4"/>',
@@ -44,8 +43,8 @@ RPApp.start(function () {
   document.querySelectorAll("i[data-icon]").forEach(function (el) { el.outerHTML = icon(el.dataset.icon); });
 
   /* ───────── Data + state ─────────
-     ALL is every game; lib is what the library lists. In the app that is your collection,
-     or the whole catalog with "Full catalog" on; SYS is the systems lib has games for. */
+     lib is what the library lists: in the app, the games found in your games folder (the only
+     games Retro Pocket shows); SYS is the systems lib has games for. */
   const RPx = window.RP;
   const esc = RPx.esc;
   let ALL_SYSTEMS = RPx.systems.slice();
@@ -56,7 +55,7 @@ RPApp.start(function () {
 
   /* What the app last told the page (polled from Retro Pocket every second or so) */
   const app = {
-    rev: 0, covers: 0, after: 0, scanning: false, scan: [0, 0], showAll: false,
+    rev: 0, covers: 0, after: 0, scanning: false, scan: [0, 0],
     session: null, update: null, online: null, loadingLib: false, libAgain: false,
     coversBusy: false, noticeShown: false, restartShown: false, sessionSig: ""
   };
@@ -70,7 +69,7 @@ RPApp.start(function () {
     });
   }
   function usePool() {
-    lib = APP && !app.showAll ? ALL.filter(function (g) { return g.owned; }) : ALL.slice();
+    lib = ALL.slice();
     SYS = APP ? ALL_SYSTEMS.filter(function (s) { return lib.some(function (g) { return g.sys === s.id; }); }) : ALL_SYSTEMS;
   }
   function useLibrary(data) {
@@ -83,21 +82,18 @@ RPApp.start(function () {
     usePool();
   }
   if (APP) {
-    app.showAll = !!BOOT.library.show_all;
     app.after = BOOT.after || 0;
     useLibrary(BOOT.library);
     app.scanning = !!(BOOT.state && BOOT.state.scanning);
   } else {
     ALL = RPx.createLibrary();
-    ALL.forEach(function (g, i) { g.no = String(i + 1).padStart(3, "0"); g.owned = true; byId.set(g.id, g); });
+    ALL.forEach(function (g, i) { g.no = String(i + 1).padStart(3, "0"); byId.set(g.id, g); });
     usePool();
   }
 
   function sysOf(g) {
     return RPx.sysById[g.sys] || { id: g.sys, short: g.sys, name: g.sys, maker: "", year: null, color: "#94A3B8", ink: "#0B0F14", core: "" };
   }
-  /* Playable from here: always in the mockup; in the app, a game in your collection */
-  function playable(g) { return !APP || (g.owned && !g.unavailable); }
   /* Save states in Retro-Pocket's own menu: the built-in player's systems */
   function hasStates(g) { return APP ? !!g.saves : true; }
   function metaLine(g) { return g.year + (g.genre ? " · " + g.genre : ""); }
@@ -130,8 +126,6 @@ RPApp.start(function () {
     groupMenu: $("#groupMenu"),
     favToggle: $("#favToggle"),
     favCount: $("#favCount"),
-    allToggle: $("#allToggle"),
-    allCount: $("#allCount"),
     searchBtn: $("#searchBtn"),
     library: $("#library"),
     feature: $("#feature"),
@@ -169,7 +163,6 @@ RPApp.start(function () {
     toast: $("#toast"),
     themeToggle: $("#themeToggle")
   };
-  els.allToggle.hidden = !APP;
 
   /* ───────── Covers: the box art, or one drawn in the catalog's style ─────────
      Every element showing a cover carries data-cover (the game) and data-ctx (where), so a
@@ -765,9 +758,8 @@ RPApp.start(function () {
   }
 
   function renderIssue() {
-    const label = !APP ? "The catalog" : app.showAll ? "The full catalog" : "Your collection";
     const n = lib.length, m = SYS.length;
-    els.issue.innerHTML = '<span class="od-nowrap">' + label + '</span> · <span class="od-nowrap">' + n + (n === 1 ? " game" : " games") +
+    els.issue.innerHTML = '<span class="od-nowrap">Your collection</span> · <span class="od-nowrap">' + n + (n === 1 ? " game" : " games") +
       '</span> · <span class="od-nowrap">' + m + (m === 1 ? " system" : " systems") + "</span>" +
       (APP && app.scanning ? ' · <span class="od-nowrap">Checking your games folder…</span>' : "");
   }
@@ -925,10 +917,6 @@ RPApp.start(function () {
     els.sortSelect.value = state.sort;
     els.favToggle.setAttribute("aria-pressed", String(state.favOnly));
     els.favCount.textContent = lib.filter(function (g) { return g.fav; }).length;
-    if (APP) {
-      els.allToggle.setAttribute("aria-pressed", String(app.showAll));
-      els.allCount.textContent = ALL.length;
-    }
     renderIssue();
   }
 
@@ -949,7 +937,7 @@ RPApp.start(function () {
           (hasStates(g) ? stat(savesUsed(g) + " / 4", "Save slots") : stat(s.core || "—", "Emulator")) +
         "</div>" +
         '<div class="actions">' +
-          (playable(g) ? '<button type="button" class="btn-play" data-play="' + g.id + '" aria-label="Play ' + esc(g.title) + '">' + icon("play") + "<span>Play</span></button>" : "") +
+          '<button type="button" class="btn-play" data-play="' + g.id + '" aria-label="Play ' + esc(g.title) + '">' + icon("play") + "<span>Play</span></button>" +
           '<button type="button" class="btn-line" data-open="' + g.id + '">View details</button>' +
         "</div>" +
       "</div>";
@@ -957,10 +945,8 @@ RPApp.start(function () {
 
   function cardHTML(g, showSys) {
     const s = sysOf(g);
-    const missing = !playable(g);
-    const status = g.unavailable ? "Not playable here" : missing ? "Not in your collection" : null;
-    return '<li class="card' + (missing ? " is-missing" : "") + '">' +
-      '<button type="button" class="card-open" data-open="' + g.id + '" aria-label="' + esc(g.title) + ", " + esc(s.short) + ", " + g.year + (status ? ", " + status.toLowerCase() : "") + '">' +
+    return '<li class="card">' +
+      '<button type="button" class="card-open" data-open="' + g.id + '" aria-label="' + esc(g.title) + ", " + esc(s.short) + ", " + g.year + '">' +
         '<span class="card-art" data-cover="' + g.id + '" data-ctx="card">' + artHTML(g, "card") + "</span>" +
       "</button>" +
       '<div class="card-foot od-row-top">' +
@@ -975,9 +961,7 @@ RPApp.start(function () {
           })() +
           '<span class="card-title od-clamp-2">' + esc(g.title) + "</span>" +
           '<span class="card-meta">' + esc(metaLine(g)) + "</span>" +
-          (status
-            ? '<span class="card-size is-status">' + esc(status) + "</span>"
-            : '<span class="card-size"><span class="vh">Storage: </span>' + esc(RPx.fmtStorage(g)) + "</span>") +
+          '<span class="card-size"><span class="vh">Storage: </span>' + esc(RPx.fmtStorage(g)) + "</span>" +
         "</div>" +
         '<button type="button" class="card-fav od-fixed" data-fav="' + g.id + '" aria-pressed="' + !!g.fav + '" aria-label="Favorite ' + esc(g.title) + '">' + icon("star") + "</button>" +
       "</div>" +
@@ -1049,7 +1033,6 @@ RPApp.start(function () {
         '<div class="actions">' +
           '<button type="button" class="btn-play" data-action="open-roms">' + icon("folder") + "<span>Open games folder</span></button>" +
           '<button type="button" class="btn-line" data-action="rescan">' + icon("refresh") + "<span>Look again</span></button>" +
-          '<button type="button" class="btn-line" data-action="toggle-all">' + icon("grid") + "<span>Browse the full catalog</span></button>" +
         "</div>";
       return;
     }
@@ -1057,7 +1040,7 @@ RPApp.start(function () {
     els.empty.innerHTML =
       '<p class="eyebrow">Favorites only</p>' +
       '<h2 class="empty-h">' + (tab ? "No favorites in “" + esc(tab.label) + "” yet" : "No favorites yet") + "</h2>" +
-      '<p class="empty-p">Star a game to keep it here. Turn off “Favorites” to see the full catalog again.</p>' +
+      '<p class="empty-p">Star a game to keep it here. Turn off “Favorites” to see all your games again.</p>' +
       '<div class="actions">' +
         '<button type="button" class="btn-play" data-action="fav-off">Show all games</button>' +
         (tab ? '<button type="button" class="btn-line" data-action="all-tab">All favorites</button>' : "") +
@@ -1196,21 +1179,6 @@ RPApp.start(function () {
     if (fromSpread) window.scrollTo(0, 0);
   }
 
-  /* App: your collection, or the whole catalogue (what isn't yours is dimmed, and can't start) */
-  function toggleAll(force) {
-    if (!APP) return;
-    app.showAll = typeof force === "boolean" ? force : !app.showAll;
-    RPApp.post("view", { all: app.showAll }).catch(function () { /* still applies for this run */ });
-    usePool();
-    state.tab = "all";
-    els.rail.scrollLeft = 0;
-    const fromSpread = state.view !== "library";
-    if (fromSpread) showLibraryView();
-    renderLibrary();
-    if (fromSpread) window.scrollTo(0, 0); else scrollToLibraryTop(false);
-    els.allToggle.focus({ preventScroll: true });
-  }
-
   function toggleFav(id, origin) {
     const g = byId.get(id);
     if (!g) return;
@@ -1262,23 +1230,14 @@ RPApp.start(function () {
     els.spPos.textContent = (i + 1) + " / " + ctx.length;
     els.spArt.setAttribute("style", sysStyle(s));
     setArt(els.spArt, g, "spread");
-    const canPlay = playable(g);
-    const states = canPlay && hasStates(g);
-    let note = "";
-    if (!canPlay) {
-      note = g.unavailable
-        ? '<div class="spread-note"><p class="spread-note-h">Not playable here</p><p class="spread-note-p">' + esc(g.unavailable) + "</p></div>"
-        : '<div class="spread-note"><p class="spread-note-h">Not in your collection</p>' +
-          '<p class="spread-note-p">Put this game\'s file in your games folder and it shows up in your collection, ready to play. Any release listed for it works.</p>' +
-          '<div class="actions"><button type="button" class="btn-line" data-action="open-roms">' + icon("folder") + "<span>Open games folder</span></button></div></div>";
-    }
+    const states = hasStates(g);
     let saves = "";
     if (states) {
       saves = '<section class="block" aria-labelledby="saves-h"><h2 class="block-h" id="saves-h">Save states</h2>' +
         '<ol class="slots">' + g.saves.map(function (d, n) { return slotRow(d, n, true); }).join("") + "</ol>" +
         '<p class="hint">' + (APP ? "Save while you play: open the Menu in this window (Esc)." : "Save while playing from the in-game menu (Esc).") + "</p>" +
       "</section>";
-    } else if (canPlay) {
+    } else {
       saves = '<section class="block" aria-labelledby="saves-h"><h2 class="block-h" id="saves-h">Save states</h2>' +
         '<p class="hint hint-lead">' + esc(s.core) + " keeps its own save states: use its menu while you play. The game's own saves are kept for you either way.</p>" +
       "</section>";
@@ -1288,11 +1247,10 @@ RPApp.start(function () {
       '<h1 class="spread-title" id="sp-title" tabindex="-1">' + esc(g.title) + "</h1>" +
       '<p class="byline">' + esc([g.dev, g.year].filter(Boolean).join(", ")) + (g.genre ? " · " + esc(g.genre) : "") + "</p>" +
       '<div class="actions">' +
-        (canPlay ? '<button type="button" class="btn-play btn-play-lg" data-play="' + g.id + '" aria-label="Play ' + esc(g.title) + '" aria-keyshortcuts="P">' + icon("play") + '<span>Play</span><kbd class="kbd" aria-hidden="true">P</kbd></button>' : "") +
-        (canPlay && APP && g.online ? '<button type="button" class="btn-line" id="sp-online" data-action="online-open" aria-keyshortcuts="O">' + icon("online") + "<span>Play online</span></button>" : "") +
+        '<button type="button" class="btn-play btn-play-lg" data-play="' + g.id + '" aria-label="Play ' + esc(g.title) + '" aria-keyshortcuts="P">' + icon("play") + '<span>Play</span><kbd class="kbd" aria-hidden="true">P</kbd></button>' +
+        (APP && g.online ? '<button type="button" class="btn-line" id="sp-online" data-action="online-open" aria-keyshortcuts="O">' + icon("online") + "<span>Play online</span></button>" : "") +
         '<button type="button" class="btn-line fav-toggle" id="sp-fav" data-fav="' + g.id + '" aria-pressed="' + !!g.fav + '" aria-keyshortcuts="F">' + icon("star") + "<span>Favorite</span></button>" +
       "</div>" +
-      note +
       '<div class="stats">' +
         stat(g.mins ? RPx.fmtPlaytime(g.mins) : "None yet", "Time played") +
         stat(RPx.fmtAgo(g.last), "Last played") +
@@ -1382,7 +1340,7 @@ RPApp.start(function () {
       els.palEmptyText.textContent = !q.trim()
         ? "Nothing played yet. Type to search by title, system, year or series."
         : APP
-          ? "No games match “" + q.trim() + "”. Try a system like GBA, a year like 1998, or a series like Zelda." + (app.showAll ? "" : " To search every game, turn on Full catalog.")
+          ? "No games match “" + q.trim() + "”. Try a system like GBA, a year like 1998, or a series like Zelda."
           : "No games match “" + q.trim() + "”. Try a system like SNES, a year like 1994, or a developer like Capcom.";
       els.palQ.removeAttribute("aria-activedescendant");
     } else {
@@ -1479,7 +1437,6 @@ RPApp.start(function () {
       launchTimer = setTimeout(enterGame, RM.matches ? 250 : 1200);
       return;
     }
-    if (!playable(g)) return;
     if (state.launch || state.session || app.session) { toast("Close the game that is running first."); return; }
     state.launch = { id: id, slot: slot, cancelled: false };
     showLaunch(g, slot, true);
@@ -2171,7 +2128,6 @@ RPApp.start(function () {
       switch (act.dataset.action) {
         case "open-search": openPalette(); break;
         case "toggle-favs": toggleFavOnly(); els.favToggle.focus({ preventScroll: true }); break;
-        case "toggle-all": toggleAll(); break;
         case "toggle-theme": toggleTheme(); break;
         case "fav-off": toggleFavOnly(false); focusCard(null); break;
         case "all-tab": setTab("all"); break;
@@ -2250,11 +2206,11 @@ RPApp.start(function () {
       else if (e.key === "p" || e.key === "P") {
         e.preventDefault();
         const g = byId.get(state.openId);
-        if (g && playable(g)) startLaunch(state.openId, null);
+        if (g) startLaunch(state.openId, null);
       }
       else if ((e.key === "o" || e.key === "O") && APP) {
         const g = byId.get(state.openId);
-        if (g && playable(g) && g.online) { e.preventDefault(); openOnline(); }
+        if (g && g.online) { e.preventDefault(); openOnline(); }
       }
     }
   });

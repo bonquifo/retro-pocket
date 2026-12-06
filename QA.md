@@ -253,3 +253,14 @@ The owner asked for the library to be embedded in Retro Pocket, not shown throug
 | Found and fixed: scrollbars | In the real window the page had Windows' grey scrollbar with arrow buttons, which a browser preview had hidden. The app now draws thin scrollbars in the theme's colours (only the standard CSS properties, so macOS and GNOME keep their overlay ones). |
 | Not a web page | Context menus, browser keys (reload, print, find, zoom, dev tools) and the link status bar are off in the window (pywebview, outside debug). The page also blocks zooming with Ctrl or Cmd and the wheel or keys, pinching, dragging pictures out, and files dropped on the window. |
 | Not tested | The window on screen (this PC's screen isn't captured): only hidden windows, whose captures come from the web view itself (a hidden window doesn't advance fades, so a few captures show a notice still fading in). WebKit on Linux and macOS: CI's start-up check covers them. |
+
+## Only the games in the ROM folder (2026-12-06, Windows 11)
+
+The owner asked for the full catalogue to go: Retro Pocket only supports the games in its ROM folder. The library (`webui.py` now sends only those games, each with its catalogue number), the classic window and the options no longer offer it.
+
+| Check | Result |
+| --- | --- |
+| The library, in the real window | Retro Pocket's hidden window with `webui.Backend` and stand-ins: the toolbar is Search games, Favorites, the theme and Patch Notes; only the games in the ROM folder are listed, each with Play on its page; a search with no match no longer mentions the full catalog; an empty library offers Open games folder and Look again, at 1306×843 and 800×600. No page errors. The search box's heading says "Search your games". Opened on its own, the design's mockup still runs. |
+| The classic window | Drawn off-screen: no My games / Full catalogue switch and no "C" hint; C does nothing; an empty series says to put game files in the games folder. |
+| Options and saved settings | `--all` is gone from `app.py --help` but still accepted, so an old shortcut that passes it starts as usual. A `library-state.json` saved with the full catalogue on opens on your games, and the setting is dropped the next time it is saved (`tests/test_webui.py`). |
+| Tests | 431 tests pass (15 skipped), pyflakes clean. `tests/smoke_real.py` (Linux X11) now checks the resized window's hitboxes on a series tab, since one ROM makes one tile; not run here. |

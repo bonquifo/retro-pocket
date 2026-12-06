@@ -8,6 +8,7 @@ os.environ['SDL_AUDIODRIVER'] = 'dummy'
 import pygame as pg
 
 from app import App
+from support import Collection
 from handheld_player import Player
 from viewport import fit_rect, surface_point, window_start_size
 
@@ -37,10 +38,8 @@ class ResizeTest(unittest.TestCase):
         pg.quit()
 
     def test_catalogue_clicks_follow_visual_coordinates_after_resize(self):
-        class TestLibrary:
-            games = [{'id': name, 'title': name, 'platform': 'GB', 'year': 2000} for name in ('first', 'second')]
-
-        app = App(TestLibrary(), show_all=True)
+        app = App(Collection([{'id': name, 'title': name, 'platform': 'GB', 'year': 2000}
+                              for name in ('first', 'second')]))
         self.assertTrue(app.window.resizable)
         for size in ((1200, 520), (460, 600), (840, 620)):
             with self.subTest(size=size):

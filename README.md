@@ -19,9 +19,9 @@ No version includes or downloads games. To build them yourself, run `tools/build
 
 ### The library
 
-Retro Pocket opens on its library, built into its own window: the screens in `frontend/ui/catalog`, drawn by the web view your system already has (Microsoft Edge WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux). No browser opens and nothing is served: the window loads the library from Retro Pocket's own files and talks to Retro Pocket directly. It lists **your collection**, grouped by system:
+Retro Pocket opens on its library, built into its own window: the screens in `frontend/ui/catalog`, drawn by the web view your system already has (Microsoft Edge WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux). No browser opens and nothing is served: the window loads the library from Retro Pocket's own files and talks to Retro Pocket directly. It lists **your collection**, the games found in your ROM folder (see Playing), grouped by system. Those are the only games it shows:
 
-- **Browse:** the system tabs filter the list, and **Sort** orders it by console, title, year, recently played or franchise. Click a cover to open the game's page. **Full catalog** also shows every catalogued release, including ones you don't have yet and ones that can't be played here; `--all` starts there.
+- **Browse:** the system tabs filter the list, and **Sort** orders it by console, title, year, recently played or franchise. Click a cover to open the game's page.
 - **Search:** **Search games** or `/` finds games by title, system, year or series.
 - **A game's page:** its details, your time played and its save slots, with **Play** (P), **Play online** (O) and **Favorite** (F). The arrow keys move to the next or previous game.
 - **While a game runs:** the library shows it, and its **Menu** (Esc) saves, loads or resets the game (for games in Retro Pocket's own window; see Saves) and quits it. If a game doesn't close, **Force close** ends it.
@@ -33,7 +33,7 @@ Where there is no web view, or with `--classic` (or `RETRO_POCKET_CLASSIC=1`), R
 
 The classic window starts with a short launch screen while it finds your games. Its logo, a handheld in a pocket, is also the window icon and the Mac apps' icon (`logo.py` holds the pixel art; `tools/app_icon.py` makes the `.icns`). Press any key or click to skip it, or start with `--no-launch-screen` to go straight to the library.
 
-The catalogue opens on **your games**: everything found in your ROM folder, shown as a grid of covers grouped by system (NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, Pokémon mini, DS, 3DS, Nintendo 64, GameCube, Wii, Wii U, Switch). Click **Full catalogue** or press C to also see every catalogued release, including ones you don't have yet (marked *Not owned*) and ones that can't be played here (*Not playable*). Start with `--all` to open on the full catalogue.
+It lists **your games**: everything found in your ROM folder, shown as a grid of covers grouped by system (NES, Super NES, Game Boy, Game Boy Color, Game Boy Advance, Pokémon mini, DS, 3DS, Nintendo 64, GameCube, Wii, Wii U, Switch).
 
 - **Browse:** arrow keys move around the grid; the mouse wheel scrolls; click a cover to select it. Enter (or **Play**) starts the selected game in a separate window.
 - **Series:** the **Pokémon**, **Mario**, **Kirby**, **Smash Bros.** and **Zelda** tabs (with how many games each shows) split the collection; click one or press Tab (Shift+Tab goes back). A catalogue entry's optional `series` field picks its tab; entries without one are Pokémon.
@@ -70,7 +70,7 @@ The simplest way is the `Retro-Pocket-Windows.zip` download (see Downloads): not
    | Wii U | Cemu 2.6 |
 
    Each archive is an official release, checked against a pinned size and SHA-256 before it is unpacked. The libretro cores have no pinned releases: they come from the libretro buildbot's current Windows builds, are checked to be 64-bit Windows DLLs, and their SHA-256 is printed. Nothing else is downloaded: no ROMs, BIOS or firmware files, or console keys. Run `setup.cmd` again to repair the installation; `setup.cmd --force` downloads everything again, and `setup.cmd --mgba-core C:\path\mgba_libretro.dll` uses a core you already have.
-3. Put your dumps in `roms\` (see Playing) and start **`RetroPocket.cmd`**. It opens the library without a console window. To see diagnostics, run `.venv\Scripts\python app.py` from a terminal instead. The same options work with both, for example `RetroPocket.cmd --all`.
+3. Put your dumps in `roms\` (see Playing) and start **`RetroPocket.cmd`**. It opens the library without a console window. To see diagnostics, run `.venv\Scripts\python app.py` from a terminal instead. The same options work with both, for example `RetroPocket.cmd --no-launch-screen`.
 
 Library data, saves and logs are stored in `%LOCALAPPDATA%\RetroPocket`; `--data-dir` overrides the location (choose one outside `%TEMP%`: Windows DeSmuME ignores its settings folder when it runs from there). When started from `RetroPocket.cmd`, the library's own messages go to `logs\retro-pocket.log` there.
 

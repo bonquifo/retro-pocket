@@ -306,22 +306,25 @@ class CatalogueDetailsTest(unittest.TestCase):
 
 class LibraryPayloadTest(BackendCase):
     def test_games_systems_and_what_you_have(self):
+        self.assertEqual(self.backend.library_payload()['games'], [])  # Nothing in the ROM folder yet
         self.library.own('gb-one', b'x' * 777)
+        self.library.own('nds-two', b'x' * 50)
+        self.library.own('odd-sys')
+        self.library.own('wiiu-x')  # A dump of a game that can't be played here
         data = self.backend.library_payload()
-        self.assertEqual([g['no'] for g in data['games']], ['001', '002', '003', '004', '005'])
-        one, two, gone, locked, odd = data['games']
-        self.assertEqual((one['owned'], two['owned'], gone['owned'], locked['owned']), (True, False, False, False))
+        # Only the games in the ROM folder, each with its number in the catalogue
+        self.assertEqual([(g['id'], g['no']) for g in data['games']],
+                         [('gb-one', '001'), ('nds-two', '002'), ('odd-sys', '005')])
+        self.assertNotIn('show_all', data)
+        one, two, odd = data['games']
+        self.assertTrue(all(g['owned'] and not g['unavailable'] for g in data['games']))
         self.assertEqual((one['bytes'], one['approx']), (777, False))  # Your copy's size
-        self.assertEqual((two['bytes'], two['approx']), (100, True))  # The catalogue's, which varies
-        self.assertEqual((gone['bytes'], gone['approx']), (None, False))
+        self.assertEqual((two['bytes'], two['approx']), (50, False))
         self.assertEqual((one['states'], one['saves']), (True, [None] * 4))
         self.assertEqual((two['states'], two['saves']), (False, None))  # melonDS keeps its own
-        self.assertEqual(locked['unavailable'], 'Needs your console')
-        self.assertFalse(locked['states'])
         self.assertEqual((one['players'], two['players']), ('1–2', '1'))
         self.assertEqual((one['dev'], one['genre'], one['release']), ('Studio', 'Puzzle', 'USA'))
         self.assertTrue(one['online'])
-        self.assertFalse(gone['online'])  # Not in your collection
         self.assertIsNone(one['cover'])  # The page draws one
         systems = {s['id']: s for s in data['systems']}
         self.assertEqual([s['id'] for s in data['systems']][:3], ['GB', 'NDS', 'Wii U'])
@@ -330,6 +333,8 @@ class LibraryPayloadTest(BackendCase):
         self.assertEqual(systems['Zeebo']['maker'], 'Various makers')
 
     def test_covers_and_their_changes(self):
+        for game_id in ('gb-one', 'nds-two', 'gb-gone'):
+            self.library.own(game_id)
         covers = self.library.root / 'covers'
         covers.mkdir()
         (covers / 'gb-one.png').write_bytes(png(30, 40))
@@ -353,6 +358,7 @@ class LibraryPayloadTest(BackendCase):
         self.assertEqual(self.backend.covers_since(1)['changed'], [])
 
     def test_a_picture_too_big_to_be_a_cover(self):
+        self.library.own('gb-one')
         covers = self.library.root / 'covers'
         covers.mkdir()
         (covers / 'gb-one.png').write_bytes(png(30, 40))
@@ -368,29 +374,41 @@ class LibraryPayloadTest(BackendCase):
 
 
 class StoreTest(BackendCase):
-    def test_favorites_theme_and_view_are_kept(self):
+    def test_favorites_and_theme_are_kept(self):
+        self.library.own('gb-one')
         backend = self.backend
         backend.set_favorite('gb-one', True)
         backend.set_favorite('nds-two', True)
         backend.set_favorite('nds-two', False)
         backend.set_theme('dark')
-        backend.set_view(True)
         with self.assertRaises(ValueError):
             backend.set_favorite('no-such-game', True)
         with self.assertRaises(ValueError):
             backend.set_theme('blue')
         again = self.make_backend()
-        self.assertEqual((again.store.favorites, again.store.theme, again.show_all), ({'gb-one'}, 'dark', True))
+        self.assertEqual((again.store.favorites, again.store.theme), ({'gb-one'}, 'dark'))
         self.assertTrue(self.payload('gb-one')['fav'])
         again.set_theme(None)  # Follow the computer again
         self.assertIsNone(self.make_backend().store.theme)
+        saved = json.loads((self.library.root / webui.STATE_FILE).read_text(encoding='utf-8'))
+        self.assertEqual(set(saved), {'favorites', 'played', 'theme'})
+
+    def test_a_file_from_when_there_was_a_full_catalogue(self):
+        path = self.library.root / webui.STATE_FILE
+        path.write_text('{"favorites": ["gb-one"], "played": {}, "theme": "light", "show_all": true}')
+        self.library.own('gb-one')
+        backend = self.make_backend()
+        self.assertEqual((backend.store.favorites, backend.store.theme), ({'gb-one'}, 'light'))
+        self.assertEqual([g['id'] for g in backend.library_payload()['games']], ['gb-one'])
+        backend.set_theme('dark')
+        self.assertNotIn('show_all', json.loads(path.read_text(encoding='utf-8')))
 
     def test_a_damaged_file_starts_fresh(self):
         path = self.library.root / webui.STATE_FILE
         path.write_text('{"favorites": "gb-one", "played": {"gb-one": {"mins": -5, "last": "x"}, "x": 3}, '
-                        '"theme": "neon", "show_all": "yes"}')
+                        '"theme": "neon"}')
         store = webui.Store(path)
-        self.assertEqual((store.favorites, store.theme, store.show_all), (set(), None, False))
+        self.assertEqual((store.favorites, store.theme), (set(), None))
         self.assertEqual(store.played, {'gb-one': {'mins': 0, 'last': None}})
         path.write_text('not json')
         self.assertEqual(webui.Store(path).played, {})
@@ -785,7 +803,7 @@ class BridgeTest(BackendCase):
         boot = self.bridge.get('boot')['data']
         self.assertEqual((boot['version'], boot['platform'], boot['theme'], boot['probe']),
                          ('v1.0.0', sys.platform, None, None))
-        self.assertEqual([g['id'] for g in boot['library']['games']][:2], ['gb-one', 'nds-two'])
+        self.assertEqual([g['id'] for g in boot['library']['games']], ['gb-one'])  # Only what's in the ROM folder
         self.assertEqual(boot['state']['session'], None)
         self.assertEqual(boot['after'], 0)
         self.backend.set_theme('dark')
@@ -815,10 +833,10 @@ class BridgeTest(BackendCase):
         ok = {'data': {'ok': True}}
         self.assertEqual(self.bridge.post('favorite', {'id': 'gb-one', 'fav': True}), ok)
         self.assertEqual(self.bridge.post('theme', {'theme': 'light'}), ok)
-        self.assertEqual(self.bridge.post('view', {'all': True}), ok)
-        self.assertEqual((self.backend.store.favorites, self.backend.store.theme, self.backend.show_all),
-                         ({'gb-one'}, 'light', True))
-        self.assertEqual(self.bridge.get('library')['data']['show_all'], True)
+        self.assertEqual((self.backend.store.favorites, self.backend.store.theme), ({'gb-one'}, 'light'))
+        # There is no full catalogue to switch to
+        self.assertEqual(self.bridge.post('view', {'all': True}), {'error': 'Unknown request', 'status': 404})
+        self.assertEqual(set(self.bridge.get('library')['data']), {'rev', 'covers', 'systems', 'games'})
         covers = self.bridge.get('covers', {'since': 0})['data']
         self.assertEqual((covers['covers'], covers['changed']), (0, []))
 

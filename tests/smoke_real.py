@@ -13,7 +13,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import App, pg
+from app import App, pg, series
 from library import Library
 from smoke_ds import Display, eventually
 
@@ -46,7 +46,7 @@ def main(rom, core_path):
         rom_dir.mkdir()
         shutil.copyfile(rom, rom_dir / Path(rom).name)
         library = Library(root=Path(tmp) / 'data', rom_dir=rom_dir)
-        app = App(library, core_path, show_all=True)
+        app = App(library, core_path)
         try:
             catalogue = window_id('Retro Pocket')
             assert catalogue is not None
@@ -62,30 +62,28 @@ def main(rom, core_path):
             app.update()
             game = next(g for g in library.games if library.found(g))
             assert game['platform'] in ('GB', 'GBC', 'GBA'), game['platform']
+            # The one copied ROM is the only game listed; its series' tab is the one to come back to
+            home = series(game)
+            other = next(name for name in app.categories if name != home)
 
             for size in ((960, 480), (460, 670), (840, 620)):
                 wait_for_resize(catalogue, size, paint_catalogue)
+                app.set_category(home)
                 paint_catalogue()
                 assert app.presentation.get_size() == size
-                x, y = app.actions['tile:1'][0].center
+                x, y = app.actions['tab:' + other][0].center
                 r = app.viewport
                 xdo('mousemove', '--window', catalogue, r.x + x * r.w // 840, r.y + y * r.h // 620, 'click', 1)
                 for _ in range(30):
                     paint_catalogue()
-                    if app.index == 1:
+                    if app.category == other:
                         break
                     time.sleep(.02)
-                assert app.index == 1, 'Catalogue mouse hitbox did not follow its resized row'
-                app.select(0)
-            # C switches to My games, where the search finds the one copied ROM.
-            xdo('windowfocus', '--sync', catalogue, 'key', 'c')
-            for _ in range(30):
-                paint_catalogue()
-                if not app.show_all:
-                    break
-                time.sleep(.02)
-            assert not app.show_all, 'C did not switch to My games'
-            xdo('key', 'slash')
+                assert app.category == other, 'Tab mouse hitbox did not follow the resized window'
+            app.set_category(home)
+            paint_catalogue()
+            # The search finds the one copied ROM.
+            xdo('windowfocus', '--sync', catalogue, 'key', 'slash')
             paint_catalogue()
             xdo('type', game['title'].split()[-1])
             for _ in range(30):

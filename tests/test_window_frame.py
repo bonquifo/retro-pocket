@@ -7,6 +7,7 @@ os.environ['SDL_VIDEODRIVER'] = 'dummy'
 os.environ['SDL_AUDIODRIVER'] = 'dummy'
 import pygame as pg
 
+from support import Collection
 from viewport import EDGE, GRIP, WindowFrame
 
 
@@ -89,7 +90,7 @@ class SearchFieldTest(unittest.TestCase):
         from app import App, SEARCH_RECT
         games = [{'id': 'red', 'title': 'Pokémon Red', 'platform': 'GB', 'year': 1998},
                  {'id': 'emerald', 'title': 'Pokémon Emerald', 'platform': 'GBA', 'year': 2005}]
-        app = App(type('Catalogue', (), {'games': games})(), show_all=True)
+        app = App(Collection(games))
         self.addCleanup(pg.quit)
         r = app.viewport
 

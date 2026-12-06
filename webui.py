@@ -1,4 +1,4 @@
-"""Retro Pocket's library window: the catalogue in frontend/ui/catalog, built into the app's own window.
+"""Retro Pocket's library window: the screens in frontend/ui/catalog, built into the app's own window.
 
 The library's screens are plain HTML, CSS and JavaScript, drawn inside Retro
 Pocket's window by the system's own web view through pywebview: Microsoft Edge
@@ -230,7 +230,6 @@ class Store:
                     'last': float(last) if isinstance(last, (int, float)) and last > 0 else None}
         theme = data.get('theme')
         self.theme = theme if theme in ('light', 'dark') else None
-        self.show_all = data.get('show_all') is True
 
     def add_play(self, game_id, minutes, when):
         entry = self.played.setdefault(game_id, {'mins': 0, 'last': None})
@@ -240,7 +239,7 @@ class Store:
     def save(self):
         try:
             savestates.write_json(self.path, {'favorites': sorted(self.favorites), 'played': self.played,
-                                              'theme': self.theme, 'show_all': self.show_all})
+                                              'theme': self.theme})
         except OSError as exc:
             print(f'Could not save the library settings: {exc}', file=sys.stderr)
 
@@ -281,10 +280,10 @@ def _online_panel():
 # ----- The library, for the page ----------------------------------------------------------
 
 class Backend:
-    """Everything the page asks for. One lock guards it: the page's requests come on the server's
+    """Everything the page asks for. One lock guards it: the page's requests come on the bridge's
     threads, and tick() follows games, online play, box art and updates on its own."""
 
-    def __init__(self, library, core_path=None, *, show_all=False, download_covers=True, check_updates=True,
+    def __init__(self, library, core_path=None, *, download_covers=True, check_updates=True,
                  build=..., clock=time.monotonic):
         self.library = library
         self.core_path = core_path
@@ -293,7 +292,6 @@ class Backend:
         self.lock = threading.RLock()
         self.command_lock = threading.Lock()
         self.store = Store(self.root / STATE_FILE)
-        self.show_all = bool(show_all or self.store.show_all)
         self.box_art = covers.BoxArt(self.root / 'covers' / 'downloaded', enabled=download_covers)
         self.build = updater.installation() if build is ... else build
         self.updates = updater.Updates(self.root, self.build, enabled=check_updates)
@@ -429,15 +427,11 @@ class Backend:
         threading.Thread(target=self._scan, name='rom-scan', daemon=True).start()
 
     def _request_art(self):
-        """Box art for the collection first, then (in the full catalogue) the rest."""
+        """Box art for the games in the collection."""
         if not self.box_art.enabled:
             return
-        games = self.library.games
-        for game in games:
+        for game in self.library.games:
             if self.is_owned(game):
-                self.box_art.request(game)
-        if self.show_all:
-            for game in games:
                 self.box_art.request(game)
 
     # ----- Games ---------------------------------------------------------------------------
@@ -486,7 +480,7 @@ class Backend:
         return info
 
     def storage(self, game, owned):
-        """(bytes, approximate): the copy's size, or the catalogue's for one you don't have."""
+        """(bytes, approximate): the copy's size, or the catalogue's if the copy can't be read."""
         if owned:
             try:
                 return self.library.source(game).stat().st_size, False
@@ -503,7 +497,7 @@ class Backend:
         unavailable = game.get('unavailable') or None
         owned = not unavailable and self.is_owned(game)
         info = self.cover_info(game)
-        if info is None and (owned or self.show_all):
+        if info is None and owned:
             self.box_art.request(game)
         played = self.store.played.get(game_id, {})
         states = not unavailable and self.states_possible(platform)
@@ -544,10 +538,12 @@ class Backend:
         return systems
 
     def library_payload(self):
+        """The games found in the ROM folder: the only ones the library shows. Each keeps its number in the
+        catalogue Retro Pocket recognises dumps by."""
         with self.lock:
-            return {'rev': self.rev, 'covers': self.cover_seq, 'show_all': self.show_all,
-                    'systems': self.systems_payload(),
-                    'games': [self.game_payload(g, i + 1) for i, g in enumerate(self.library.games)]}
+            return {'rev': self.rev, 'covers': self.cover_seq, 'systems': self.systems_payload(),
+                    'games': [self.game_payload(g, i + 1) for i, g in enumerate(self.library.games)
+                              if self.is_owned(g)]}
 
     def covers_since(self, seq):
         with self.lock:
@@ -574,13 +570,6 @@ class Backend:
         with self.lock:
             self.store.theme = theme
             self.store.save()
-
-    def set_view(self, show_all):
-        with self.lock:
-            self.show_all = self.store.show_all = bool(show_all)
-            self.store.save()
-        if show_all:
-            self._request_art()
 
     # ----- Playing ------------------------------------------------------------------------------
 
@@ -1055,9 +1044,6 @@ class Bridge:
         if name == 'theme':
             backend.set_theme(data.get('theme'))
             return {'ok': True}
-        if name == 'view':
-            backend.set_view(bool(data.get('all')))
-            return {'ok': True}
         if name == 'play':
             slot = data.get('slot')
             return backend.play(data.get('id'), slot)
@@ -1209,7 +1195,7 @@ def window_size(webview):
     return max(800, min(1320, int(width * 0.86))), max(600, min(880, int(height * 0.86)))
 
 
-def run(library, core_path=None, *, show_all=False, download_covers=True, check_updates=True, check=False):
+def run(library, core_path=None, *, download_covers=True, check_updates=True, check=False):
     """Show the library in its window until it closes; the exit status. Unavailable: use the classic window."""
     if check:
         # The start-up check must end by itself: should it ever hang, say where, and stop
@@ -1218,8 +1204,7 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
     webview, gui = load_webview()
     if check:
         print(f'UI check: opening the library in a hidden window ({gui or sys.platform})', file=sys.stderr)
-    backend = Backend(library, core_path, show_all=show_all, download_covers=download_covers,
-                      check_updates=check_updates)
+    backend = Backend(library, core_path, download_covers=download_covers, check_updates=check_updates)
     probe_dir = None
     try:
         if check:

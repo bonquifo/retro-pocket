@@ -112,14 +112,13 @@ class AppLaunchTest(unittest.TestCase):
     def test_a_key_skips_to_the_library_and_goes_no_further(self):
         app = self.app(launch_screen=True)
         self.assertIsNotNone(app.launch)
-        self.assertFalse(app.show_all)
-        pg.event.post(pg.event.Event(pg.KEYDOWN, key=pg.K_c, mod=0, unicode='c', scancode=0))
+        pg.event.post(pg.event.Event(pg.KEYDOWN, key=pg.K_SLASH, mod=0, unicode='/', scancode=0))
         app.run_launch_screen(pg.time.Clock())
         self.assertIsNone(app.launch)
         self.assertTrue(app.running)
-        self.assertFalse(app.show_all)  # C would have switched to the full catalogue
+        self.assertFalse(app.searching)  # / would have opened the search
         app.draw()  # The library draws as before
-        self.assertIn('view:all', app.actions)
+        self.assertIn('tab:' + app.category, app.actions)
 
     def test_closing_the_window_during_it(self):
         app = self.app(launch_screen=True)

@@ -779,20 +779,6 @@ h1, h2, h3, p { margin: 0; }
 .thumb .gc-title, .thumb .gc-foot { display: none; }
 .thumb .gc-band { flex: 1 1 auto; display: grid; place-items: center; padding: 2px; border: 0; font-size: 9px; line-height: 1.1; white-space: normal; text-align: center; letter-spacing: .02em; }
 
-/* The full catalogue: games that aren't in your collection, or can't be played here */
-.card.is-missing .card-art > * { opacity: .5; filter: grayscale(1); }
-.card.is-missing .card-title { color: var(--ink-2); }
-.card-size.is-status { white-space: normal; color: var(--ink-2); }
-.spread-note {
-  margin-top: var(--s5); max-width: 60ch;
-  padding: var(--s4) var(--s5);
-  background: var(--paper);
-  border: 1.5px solid var(--ink); border-left-width: 6px; border-radius: var(--r);
-}
-.spread-note-h { font-weight: 700; }
-.spread-note-p { margin-top: var(--s1); color: var(--ink-2); }
-.spread-note .actions { margin-top: var(--s4); }
-.is-app .empty { max-width: 760px; } /* Room for its three buttons on one line */
 .hint.hint-lead { margin-top: 0; font-size: var(--fs-body); color: var(--ink-2); max-width: 60ch; }
 
 /* Starting a game: the bar sweeps until the game is up */

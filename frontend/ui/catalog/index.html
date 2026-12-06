@@ -26,7 +26,7 @@
             <i data-icon="load"></i><span id="updateLabel">Update available!</span>
           </button>
         </div>
-        <p class="issue" id="issueLine">The catalog</p>
+        <p class="issue" id="issueLine">Your collection</p>
       </div>
       <div class="mast-actions">
         <button type="button" class="btn-line search-trigger" id="searchBtn" data-action="open-search" aria-keyshortcuts="/">
@@ -34,9 +34,6 @@
         </button>
         <button type="button" class="btn-line fav-toggle" id="favToggle" data-action="toggle-favs" aria-pressed="false">
           <i data-icon="star"></i><span>Favorites</span><span class="count" id="favCount">0</span>
-        </button>
-        <button type="button" class="btn-line all-toggle" id="allToggle" data-action="toggle-all" aria-pressed="false" hidden>
-          <i data-icon="grid"></i><span>Full catalog</span><span class="count" id="allCount">0</span>
         </button>
         <button type="button" class="btn-line theme-toggle" id="themeToggle" data-action="toggle-theme">
           <i data-icon="sun"></i><span>Light mode</span>
@@ -109,7 +106,7 @@
 
 <dialog id="palette" class="palette" aria-labelledby="pal-label">
   <div class="pal-head">
-    <label class="pal-label" id="pal-label" for="pal-q">Search the catalog</label>
+    <label class="pal-label" id="pal-label" for="pal-q">Search your games</label>
     <div class="pal-field">
       <i data-icon="search"></i>
       <input id="pal-q" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" spellcheck="false">

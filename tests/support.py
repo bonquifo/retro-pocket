@@ -1,4 +1,4 @@
-"""Cross-platform test helpers: stand-in emulator programs, symlinks and PATH decoys."""
+"""Cross-platform test helpers: stand-in emulator programs, symlinks, PATH decoys and a stand-in collection."""
 import io
 import os
 from pathlib import Path
@@ -130,3 +130,18 @@ def no_executable(path: Path) -> Path:
 
 def env_path(*directories) -> str:
     return os.pathsep.join(str(d) for d in directories)
+
+
+class Collection:
+    """A stand-in library whose games are all in the ROM folder: the only games Retro Pocket lists."""
+
+    class _Present:
+        @staticmethod
+        def is_file():
+            return True
+
+    def __init__(self, games):
+        self.games = games
+
+    def path(self, game):
+        return self._Present()

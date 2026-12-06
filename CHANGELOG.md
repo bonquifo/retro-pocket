@@ -11,14 +11,14 @@ terms. A release can't be published without its part here.
 
 ## Unreleased: A new library
 ### New
-- A new look for the library: your games as a catalog of covers, grouped by system, with a page for each game that shows its details, your time played and your save slots.
+- A new look for the library: your games shown by their covers, grouped by system, with a page for each game that shows its details, your time played and your save slots.
 - Save states for the games Retro Pocket plays in its own window (Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo, and Nintendo 64 when no Nintendo 64 emulator is installed): four slots per game. Save, load or reset from the Menu (Esc) in the library while you play, or start a game from one of its slots on its page.
 - A Patch Notes page that shows what changed in every release.
 - Light and dark modes. Retro Pocket follows your computer's setting until you pick one.
 ### Improved
 - The update button sits next to the version number, and an update shows its progress until Retro Pocket restarts.
 - Online play opens from a game's page (or press O), with a button that copies your invite code.
-- A game you don't have yet says how to add it. Open your games folder from the library, and new games show up when you come back.
+- The library lists only the games in your games folder. Open the folder from the library, and new games show up when you come back.
 - Each game's page names its developer and genre.
 
 ## v1.3.0: Play together online
