@@ -9,7 +9,7 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
-## Unreleased: A new library
+## v1.4.0: A new library
 ### New
 - A new look for the library: your games shown by their covers, each system under its own coloured heading, with a page for each game that shows its details, your time played and your save slots.
 - Save states for the games Retro Pocket plays in its own window (Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo, and Nintendo 64 when no Nintendo 64 emulator is installed): four slots per game. Save, load or reset from the Menu (Esc) in the library while you play, or start a game from one of its slots on its page.
