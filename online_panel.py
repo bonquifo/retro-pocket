@@ -41,7 +41,7 @@ DESCRIPTIONS = {
             'link with Red, Blue and Yellow too.',
     'netpacket': 'A link cable between two Game Boy Advance games: trade and battle in the Cable Club.',
     'dolphin': 'Dolphin NetPlay: everyone plays together. Each player needs this same release of the game.',
-    'melonds': "Nintendo DS wireless play for two: trades, battles and the game's own wireless modes.",
+    'melonds': "Nintendo DS wireless play: trades, battles and the game's own wireless modes.",
     'azahar': '3DS local wireless play through an Azahar room: trades, battles and multiplayer modes.',
     'wfc': "The game's own Nintendo WFC modes, served by the host's Retro Pocket: everyone in the room "
            'finds each other there, up to four players.',
@@ -63,6 +63,21 @@ GUIDES = {
             "When the game opens, go online in it (Mario Kart DS: Nintendo WFC, then Regional or Worldwide; "
             "Brawl: Wi-Fi, then With Anyone), the same as the host: the room's players meet there."),
 }
+# DS games for three or more: everyone plays in the host's wireless game, the one that reaches them all.
+MANY_GUIDES = {
+    'melonds': ('When melonDS opens: Multiplayer > Host LAN game, OK. In the game, you host the wireless play '
+                'and everyone joins you.',
+                "When melonDS opens: Multiplayer > Join LAN game, pick {host}'s game, Connect. In the game, "
+                "join {host}'s wireless play."),
+}
+
+
+def guide(mode, guest, players=2, host='the host'):
+    """What to do once an emulator that connects by itself opens, for the host or a guest; '' if nothing."""
+    guides = MANY_GUIDES if players > 2 and mode in MANY_GUIDES else GUIDES
+    return guides[mode][1 if guest else 0].replace('{host}', host) if mode in guides else ''
+
+
 MACOS = compat.MACOS
 DISCOVER_EVERY = 3.0
 SETUP_PAUSE = 1.5   # Seconds to read why Windows is about to ask, before it does
@@ -416,10 +431,11 @@ class OnlinePanel:
         if MACOS:
             y = app.wrapped('If your Mac asks whether Retro Pocket may accept incoming connections, choose Allow.',
                             LEFT_X, y + 4, width=LEFT_W, max_lines=2)
-        if self.mode in GUIDES:
-            y = app.wrapped(GUIDES[self.mode][0], LEFT_X, y + 8, color='#a9ebad', width=LEFT_W, max_lines=3)
-        self.draw_problem(y + 8)
         state = hub.state()
+        if self.mode in GUIDES:
+            y = app.wrapped(guide(self.mode, False, state['players']), LEFT_X, y + 8, color='#a9ebad', width=LEFT_W,
+                            max_lines=3)
+        self.draw_problem(y + 8)
         notes = list(hub.notes)[-2:]
         for i, note in enumerate(notes):
             app.text(note, LEFT_X, BOTTOM_Y - 96 + 22 * i, size=20, color='#bac9da', width=LEFT_W)
@@ -483,8 +499,8 @@ class OnlinePanel:
             text = f"Waiting for {state.get('host', 'the host')} to start the game…"
         y = app.wrapped(text, LEFT_X, y, color=color, width=LEFT_W, max_lines=3)
         if self.mode in GUIDES:
-            guide = GUIDES[self.mode][1].replace('{host}', state.get('host', 'the host'))
-            app.wrapped(guide, LEFT_X, y + 8, width=LEFT_W, max_lines=3)
+            app.wrapped(guide(self.mode, True, state.get('players', 2), state.get('host', 'the host')),
+                        LEFT_X, y + 8, width=LEFT_W, max_lines=3)
         if guest.error:
             app.wrapped(guest.error, LEFT_X, BOTTOM_Y - 46, color='#f2b8b5', width=LEFT_W, max_lines=2)
         app.action('Leave room', (LEFT_X, BOTTOM_Y, 150, 40), self.leave, name='online:leave')

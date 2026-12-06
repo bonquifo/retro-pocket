@@ -79,7 +79,9 @@ TUNNEL_PORTS = {mode: ports[0] for mode, ports in netguard.HOST_PORTS.items()}
 MAX_MEMBERS = 8
 # ParaLLEl N64's recompiler writes different machine code for Apple Silicon (ARM) and other (x86)
 # processors, and their games drift apart; its cached interpreter plays the same on both, at about half
-# the speed. A room with both kinds of computer plays N64 that way.
+# the speed, except on Intel Macs: their build of the core does its sums a little differently there. A
+# room with both kinds of computer plays N64 the way that keeps the most players in step with the host
+# (mixed_processor_options).
 MIXED_PROCESSOR_OPTIONS = {'N64': {'parallel-n64-cpucore': 'cached_interpreter'}}
 PORT_TRIES = 10  # The room's port is DEFAULT_PORT or one of the next nine (netguard.ROOM_PORTS)
 GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room learns of a member's game
@@ -95,6 +97,31 @@ def processor():
     """This computer's kind of processor, as a room compares them: 'arm64', 'x86_64' or what Python says."""
     machine = platform.machine().lower()
     return {'aarch64': 'arm64', 'amd64': 'x86_64', 'x64': 'x86_64'}.get(machine, machine)
+
+
+def operating_system():
+    """This computer's system, as a room compares them: 'Windows', 'Linux', 'Darwin' (macOS) or what Python says."""
+    return platform.system()[:16]
+
+
+def mixed_processor_options(platform_name, players):
+    """The core options a room's game plays with, so the most players play it the same as the host (the
+    first of ``players``), or None for the core's own. The recompiler differs between ARM and x86, the
+    interpreter on Intel Macs; on a tie, the recompiler, twice as fast. A player that doesn't say what it
+    has plays its own way."""
+    mixed = MIXED_PROCESSOR_OPTIONS.get(platform_name)
+    if not mixed or len({m.get('cpu') for m in players}) < 2:
+        return None
+
+    def recompiled(member):
+        return member.get('cpu') or object()
+
+    def interpreted(member):
+        return member.get('cpu') == 'x86_64' and member.get('system') == 'Darwin'
+
+    def out_of_step(kind):
+        return sum(kind(member) != kind(players[0]) for member in players[1:])
+    return dict(mixed) if out_of_step(interpreted) < out_of_step(recompiled) else None
 
 
 def online_mode(game):
@@ -600,7 +627,7 @@ class Hub:
         self.port = None
         self.lock = threading.RLock()
         self.members = {0: {'id': 0, 'name': self.name, 'game': self.game, 'rtt': 0, 'host': True,
-                            'cpu': processor()}}
+                            'cpu': processor(), 'system': operating_system()}}
         self.peers = {}          # socket -> _Peer
         self.session = None
         self.closed = False
@@ -713,8 +740,10 @@ class Hub:
             return self.session.get('guard') if self.session else None
 
     def capacity(self):
-        # melonDS's guests also connect to each other directly, which the room's relay can't carry: two players.
-        if self.mode in TWO_PLAYERS or self.mode == 'melonds':
+        # melonDS: as many as the game has. Its guests' tries to reach each other directly end at their own
+        # tunnel (melonds_connect_id): a DS's wireless game runs between its host and each other player, so
+        # the room's host hosts in the game and everything passes through the host's melonDS.
+        if self.mode in TWO_PLAYERS:
             return 2
         most = WFC_PLAYERS if self.mode == 'wfc' else MAX_MEMBERS
         return max(2, min(most, int(self.game.get('players', 2))))
@@ -749,9 +778,9 @@ class Hub:
                       'host_game': self.game.get('title', '')}
             if self.mode == 'netpacket':
                 common['serial'] = 'mul_poke'
-            mixed = MIXED_PROCESSOR_OPTIONS.get(self.game.get('platform'))
-            if mixed and len({m.get('cpu') for m in players}) > 1:  # A player that doesn't say counts as other
-                common['options'] = dict(mixed)
+            options = mixed_processor_options(self.game.get('platform'), players)
+            if options:
+                common['options'] = options
             for member in players[1:]:
                 peer = self._peer_of(member['id'])
                 if peer is not None:
@@ -1086,7 +1115,8 @@ class Hub:
         member_id = self._next_member
         self._next_member += 1
         self.members[member_id] = {'id': member_id, 'name': clean_name(hello.get('name')), 'game': game, 'rtt': 0,
-                                   'cpu': str(hello.get('cpu') or '')[:16]}
+                                   'cpu': str(hello.get('cpu') or '')[:16],
+                                   'system': str(hello.get('system') or '')[:16]}
         peer.role, peer.member = 'lobby', member_id
         self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port}))
         self._note(f"{self.members[member_id]['name']} joined with {game['title']}")
@@ -1142,6 +1172,31 @@ OTHER_VERSION = ("That room is on another version of Retro Pocket. Both of you n
 WRONG_CODE = "That code doesn't open this room. Check it was copied whole, or ask the host for it again."
 LOST = 'The connection to the room was lost.'
 ANNOUNCE_EVERY = 1.0  # melonDS forgets a listed game it hasn't heard of for 5 seconds
+CONNECT_RETRY_FOR, CONNECT_RETRY_EVERY = 8.0, 1.0  # Joining: tries after the room turned one away
+
+
+ENET_CONNECT = 2              # ENet's command opening a connection
+ENET_NO_PEER = 0x0FFF         # The peer ID in a datagram from a peer that isn't connected yet
+ENET_SENT_TIME, ENET_COMPRESSED = 0x8000, 0x4000
+
+
+def melonds_connect_id(datagram):
+    """The connect ID of an ENet datagram opening a connection (melonDS's LAN play runs on ENet), else None.
+
+    A guest's melonDS opens one connection, to the host, through the room's tunnel. Once the host lists
+    the other players, it also tries each of them directly, at the address the host saw them at: here,
+    the same tunnel. The host's melonDS would take each of those for one more player, so a guest's tunnel
+    lets one connection through from each of its melonDS's sockets."""
+    if len(datagram) < 2:
+        return None
+    header = struct.unpack_from('!H', datagram)[0]
+    if header & ENET_NO_PEER != ENET_NO_PEER or header & ENET_COMPRESSED:
+        return None
+    command = 4 if header & ENET_SENT_TIME else 2
+    connect_id = command + 40  # The command's own header, then ENetProtocolConnect's fields up to connectID
+    if len(datagram) < connect_id + 4 or datagram[command] & 0x0F != ENET_CONNECT:
+        return None
+    return datagram[connect_id:connect_id + 4]
 
 
 def melonds_announcement(host, tick, players=1, most=2):
@@ -1185,14 +1240,8 @@ class Guest:
             self.error = "Join with the room's invite code: it holds the room's key"
             self.closed = True
             return
-        try:
-            sock = room_crypto.connect(self.address, self.key, timeout=8)
-        except OSError:
-            self.error = UNREACHABLE
-            self.closed = True
-            return
-        except ValueError:
-            self.error = OTHER_VERSION
+        sock = self._connect()
+        if sock is None:
             self.closed = True
             return
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -1200,7 +1249,7 @@ class Guest:
         self.sock = sock
         self.send(json_frame(HELLO, {'app': 'retro-pocket', 'protocol': PROTOCOL, 'role': 'lobby',
                                      'name': self.name, 'version': self.version, 'game': self.game,
-                                     'cpu': processor()}))
+                                     'cpu': processor(), 'system': operating_system()}))
         frames = Frames(64 * 1024 * 1024)
         try:
             while not self.closed:
@@ -1218,6 +1267,30 @@ class Guest:
         self.closed = True
         self._close_tunnel()
         self._close_front()
+
+    def _connect(self):
+        """The room's connection, else None and why in ``error``. A room that turns the first try away
+        (a network waking up, a busy router) gets a few more, for a few seconds; one that never answers
+        doesn't, so a wrong code says so without a longer wait."""
+        deadline = time.monotonic() + CONNECT_RETRY_FOR
+        while True:
+            try:
+                sock = room_crypto.connect(self.address, self.key, timeout=8)
+            except ValueError:
+                self.error = OTHER_VERSION
+                return None
+            except OSError as exc:
+                if self.closed:
+                    return None
+                if isinstance(exc, socket.timeout) or time.monotonic() >= deadline:
+                    self.error = UNREACHABLE
+                    return None
+                time.sleep(CONNECT_RETRY_EVERY)
+                continue
+            if self.closed:  # Left while it connected
+                sock.close()
+                return None
+            return sock
 
     def _message(self, kind, payload):
         if kind == WELCOME:
@@ -1270,7 +1343,8 @@ class Guest:
             if _is_this_computer(host):
                 settings['tunnel_port'] = port  # The host's emulator is right here
             else:
-                settings['tunnel_port'] = self.open_tunnel(port if start['mode'] == 'melonds' else 0)
+                melonds = start['mode'] == 'melonds'
+                settings['tunnel_port'] = self.open_tunnel(port if melonds else 0, melonds=melonds)
                 if start['mode'] == 'melonds':
                     threading.Thread(target=self._announce, args=(self.tunnel,), name='lobby-announce',
                                      daemon=True).start()
@@ -1280,7 +1354,7 @@ class Guest:
                 self.guard = netguard.Guard(netguard.GUEST_PORTS[start['mode']]).start()
         return settings
 
-    def open_tunnel(self, port=0):
+    def open_tunnel(self, port=0, melonds=False):
         """A UDP port on this computer that reaches the host's emulator. melonDS needs its own port number."""
         self._close_tunnel()
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1289,15 +1363,22 @@ class Guest:
         except OSError:
             sock.bind(('127.0.0.1', 0))
         self.tunnel = sock
-        threading.Thread(target=self._pump_tunnel, args=(sock,), name='lobby-tunnel', daemon=True).start()
+        threading.Thread(target=self._pump_tunnel, args=(sock, melonds), name='lobby-tunnel', daemon=True).start()
         return sock.getsockname()[1]
 
-    def _pump_tunnel(self, sock):
+    def _pump_tunnel(self, sock, melonds=False):
+        opened = None  # melonDS: (its socket, the connect ID of its connection to the host)
         while not self.closed and self.tunnel is sock:
             try:
                 data, source = sock.recvfrom(65536)
             except OSError:
                 return
+            connect = melonds_connect_id(data) if melonds else None
+            if connect is not None:
+                if opened is None or opened[0] != source:
+                    opened = (source, connect)  # Its first, or a new LAN game (melonDS opens a new socket)
+                elif opened[1] != connect:
+                    continue  # Reaching for another guest, who can only be reached through the host
             self._emulator = source
             self.send(frame(TUNNEL, data))
 

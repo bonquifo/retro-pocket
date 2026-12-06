@@ -9,9 +9,15 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
-## Unreleased: More box art
+## Unreleased: More players on the DS
+### New
+- Nintendo DS rooms take as many players as the game does, not just two: four in Mario Party DS, up to eight in Mario Kart DS's own wireless races. With three or more, the host starts the wireless play in the game and everyone joins it; the room says so.
 ### Improved
 - The Legend of Zelda: Breath of the Wild shows its Switch box art in the library, like the other games.
+- Joining a room tries again for a few seconds if the first try doesn't get through.
+- Nintendo 64 rooms with both an Intel Mac and a newer Mac keep more players' games in step with the host's.
+### Fixed
+- When the host's computer leaves a game, everyone else sees a plain message instead of a technical one.
 
 ## v1.4.0: A new library
 ### New

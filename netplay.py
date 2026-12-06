@@ -250,8 +250,9 @@ class Session:
         self.status = f'{self.name(slot)} left the game'
 
     def lost(self):
-        reason = f' ({self.connection.error})' if self.connection.error else ''
-        self.status = f'Offline: the connection to the host was lost{reason}. Esc closes the game.'
+        if self.connection.error:  # For the log: the players read plain words
+            print(f'Online play: the connection to the host ended: {self.connection.error}', file=sys.stderr)
+        self.status = 'Offline: the connection to the host was lost. Esc closes the game.'
 
     def close(self):
         self.connection.close()

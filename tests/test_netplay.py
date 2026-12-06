@@ -8,6 +8,7 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +24,16 @@ MKDS = {'id': 'nds-mario-kart-ds', 'title': 'Mario Kart DS', 'platform': 'NDS', 
         'release': 'USA, Australia (En,Fr,De,Es,It)'}
 BRAWL = {'id': 'wii-smash-brawl', 'title': 'Super Smash Bros. Brawl', 'platform': 'Wii', 'players': 4,
          'release': 'USA (Rev 2) (RVZ)'}
+DS_PARTY = {'id': 'nds-mario-party-ds', 'title': 'Mario Party DS', 'platform': 'NDS', 'players': 4,
+            'release': 'USA (Rev 2)'}
+
+
+def enet_connect(connect_id, sent_time=True, peer=0x0FFF, command=2, flags=0):
+    """An ENet datagram opening a connection, as melonDS's LAN play sends one (ENetProtocolConnect)."""
+    header = struct.pack('!H', peer | flags | (lobby.ENET_SENT_TIME if sent_time else 0))
+    header += struct.pack('!H', 1234) if sent_time else b''
+    body = struct.pack('!HBBIIIIIIIIII', 0, 0xFF, 0xFF, 1392, 32768, 2, 0, 0, 5000, 2, 2, connect_id, 0)
+    return header + struct.pack('!BBH', 0x80 | command, 0xFF, 1) + body
 
 
 def wait_for(condition, timeout=5.0, step=0.01):
@@ -235,6 +246,27 @@ class TestRoom(unittest.TestCase):
         self.assertEqual(options(n64, ['arm64', '']), interpreter)        # A player that doesn't say
         self.assertIsNone(options(SNES, ['x86_64', 'arm64']))             # Snes9x plays the same on both
 
+    def test_n64_keeps_the_most_players_in_step_with_the_host(self):
+        """Intel Macs' interpreter differs from everyone else's; their recompiler is everyone else's on x86."""
+        def options(*players):
+            members = [dict(zip(('cpu', 'system'), player.split('/'))) for player in players]
+            return lobby.mixed_processor_options('N64', members)
+        interpreter = {'parallel-n64-cpucore': 'cached_interpreter'}
+        windows, linux, intel_mac, apple = 'x86_64/Windows', 'x86_64/Linux', 'x86_64/Darwin', 'arm64/Darwin'
+        self.assertIsNone(options(intel_mac, windows, linux))                   # All on the recompiler
+        self.assertEqual(options(windows, linux, apple), interpreter)
+        self.assertEqual(options(apple, windows, intel_mac), interpreter)       # Only the Intel Mac drifts
+        self.assertIsNone(options(intel_mac, apple, windows))                   # Only the Apple one does
+        self.assertIsNone(options(windows, apple, intel_mac))                   # One either way: the faster
+        self.assertEqual(options(apple, 'x86_64'), interpreter)                 # An older copy doesn't say
+        self.assertIsNone(options(apple, apple))
+        self.assertIsNone(lobby.mixed_processor_options('SNES', [{'cpu': 'x86_64'}, {'cpu': 'arm64'}]))
+
+    def test_members_say_their_system(self):
+        room = Room(self, SNES)
+        with room.hub.lock:
+            self.assertEqual({m['system'] for m in room.hub.members.values()}, {lobby.operating_system()})
+
     def test_processor_names(self):
         for machine, expected in (('AMD64', 'x86_64'), ('x86_64', 'x86_64'), ('arm64', 'arm64'),
                                   ('aarch64', 'arm64'), ('riscv64', 'riscv64')):
@@ -299,6 +331,30 @@ class TestRoom(unittest.TestCase):
         self.addCleanup(late.leave)
         self.assertTrue(wait_for(lambda: late.closed or late.error))
         self.assertIn('full', late.error)
+
+    def test_a_guest_turned_away_at_first_tries_again(self):
+        """A room that refuses the first try (a network waking up) is joined a moment later."""
+        hub = lobby.Hub('Host', SNES, port=0, upnp=False)
+        hub.wanted_port = _free_port()
+        self.addCleanup(hub.close)
+        with mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.2):
+            guest = lobby.Guest(('127.0.0.1', hub.wanted_port), 'Guest', SNES, key=hub.key)
+            self.addCleanup(guest.leave)
+            time.sleep(0.5)  # Refused: the room isn't open yet
+            hub.start()
+            self.assertTrue(wait_for(lambda: guest.connected, timeout=lobby.CONNECT_RETRY_FOR))
+        self.assertEqual(guest.error, '')
+
+    def test_a_room_that_stays_shut_says_so_and_leaving_while_trying_says_nothing(self):
+        port = _free_port()  # Nothing there
+        with mock.patch.object(lobby, 'CONNECT_RETRY_FOR', 0.5), mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.1):
+            shut = lobby.Guest(('127.0.0.1', port), 'Guest', SNES, key=room_crypto.new_room_key())
+            self.assertTrue(wait_for(lambda: shut.closed, timeout=10))
+            self.assertEqual(shut.error, lobby.UNREACHABLE)
+            left = lobby.Guest(('127.0.0.1', port), 'Guest', SNES, key=room_crypto.new_room_key())
+            left.leave()
+            time.sleep(1.5)
+        self.assertEqual(left.error, '')
 
 
 class Tap:
@@ -473,7 +529,8 @@ class TestNintendoWfcRoom(unittest.TestCase):
 class TestLockstep(unittest.TestCase):
     def sessions(self, players=2):
         game = dict(SNES, players=players)
-        settings = Room(self, game, guests=players - 1).start()
+        self.sessions_room = Room(self, game, guests=players - 1)
+        settings = self.sessions_room.start()
         sessions = [netplay.connect(s) for s in settings]
         for session in sessions:
             self.addCleanup(session.close)
@@ -514,6 +571,20 @@ class TestLockstep(unittest.TestCase):
         sessions[0].offline = True
         run_lockstep(sessions[1:], cores[1:], 200, busy_pads)
         self.assertIn('left', sessions[1].status)
+
+    def test_a_room_gone_mid_game_is_said_in_plain_words(self):
+        """The host quit Retro Pocket or lost the network: the room's connections end at once."""
+        sessions, cores = self.sessions()
+        run_lockstep(sessions, cores, 50, busy_pads)
+        self.sessions_room.hub.close()
+        connection = sessions[1].connection
+        self.assertTrue(wait_for(lambda: connection.closed))
+        connection.error = connection.error or '[Errno 54] Connection reset by peer'  # As a Mac says it
+        with mock.patch('sys.stderr') as log:
+            sessions[1].poll()
+        self.assertTrue(sessions[1].offline)
+        self.assertEqual(sessions[1].status, 'Offline: the connection to the host was lost. Esc closes the game.')
+        self.assertIn(connection.error, ''.join(str(c) for c in log.mock_calls))  # What the system said: the log
 
     def test_the_host_starts_without_a_guest_that_never_loads(self):
         settings = Room(self, SNES).start()
@@ -642,6 +713,55 @@ class TestTunnel(unittest.TestCase):
         self.assertEqual((magic, version, name.rstrip(b'\0'), players, most, status),
                          (0x444E414C, 1, b"Ana's game", 1, 2, 0))
         self.assertGreater(struct.unpack('<III', second[:12])[2], tick)  # melonDS keeps only newer ones
+
+    def test_reading_melonds_connections(self):
+        self.assertEqual(lobby.melonds_connect_id(enet_connect(0x01020304)), b'\x01\x02\x03\x04')
+        self.assertEqual(lobby.melonds_connect_id(enet_connect(7, sent_time=False)), struct.pack('!I', 7))
+        for other in (enet_connect(7, peer=0x0003),            # From a peer already connected
+                      enet_connect(7, command=6),               # Reliable data, not a connection
+                      enet_connect(7, flags=lobby.ENET_COMPRESSED),
+                      enet_connect(7)[:20], b'', b'\x0f'):
+            self.assertIsNone(lobby.melonds_connect_id(other))
+
+    def test_a_guests_melonds_reaches_only_the_host(self):
+        """Its connection to the host gets through, again and again; its tries to reach the other guests,
+        from the same socket, don't (the host's melonDS would count each as one more player). A new LAN
+        game comes from a new socket and gets through."""
+        emulator = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # The host's melonDS
+        emulator.bind(('127.0.0.1', 0))
+        emulator.settimeout(5)
+        self.addCleanup(emulator.close)
+        port = emulator.getsockname()[1]
+        with mock.patch.dict(lobby.TUNNEL_PORTS, {'melonds': port}), \
+                mock.patch.dict(netguard.HOST_PORTS, {'melonds': (port,)}):
+            room = Room(self, DS_PARTY)
+            room.start()
+            tunnel = room.guests[0].open_tunnel(melonds=True)
+            seen = []
+
+            def send(sock, datagram, then=None):
+                sock.sendto(datagram, ('127.0.0.1', tunnel))
+                if then is not None:
+                    seen.append(emulator.recvfrom(256)[0])
+
+            first, later = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+            for sock in (first, later):
+                sock.bind(('127.0.0.1', 0))
+                self.addCleanup(sock.close)
+            send(first, enet_connect(1), True)
+            send(first, enet_connect(1), True)        # Sent again: ENet hadn't heard back yet
+            send(first, enet_connect(2))              # To another guest: stays here
+            send(first, b'\x00\x00 data', True)
+            send(later, enet_connect(3), True)        # Another LAN game, from melonDS's new socket
+        self.assertEqual(seen, [enet_connect(1), enet_connect(1), b'\x00\x00 data', enet_connect(3)])
+
+    def test_ds_rooms_seat_as_many_as_the_game_has(self):
+        capacity = lambda game, mode: lobby.Hub.capacity(SimpleNamespace(game=game, mode=mode))  # noqa: E731
+        self.assertEqual(capacity(DS_PARTY, 'melonds'), 4)
+        self.assertEqual(capacity(MKDS, 'melonds'), 8)
+        self.assertEqual(capacity(MKDS, 'wfc'), 4)
+        self.assertEqual(capacity(dict(DS_PARTY, players=2), 'melonds'), 2)
+        self.assertEqual(capacity(GB, 'link'), 2)
 
     def test_a_long_name_in_melonds_list(self):
         data = lobby.melonds_announcement('Zoë' * 30, 2 ** 32 + 5, most=40)

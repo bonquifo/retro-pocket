@@ -800,7 +800,7 @@ class Backend:
         if panel is None:
             return None
         import netguard
-        from online_panel import DESCRIPTIONS, GUIDES, MODE_LABELS
+        from online_panel import DESCRIPTIONS, MODE_LABELS, guide
         state = {
             'id': panel.game['id'], 'title': panel.game['title'], 'view': panel.view, 'mode': panel.mode,
             'modes': [{'key': m, 'label': MODE_LABELS.get(m, m)} for m in panel.modes],
@@ -823,7 +823,7 @@ class Backend:
             state.update({
                 'code': code, 'status': status,
                 'tone': 'wait' if status.endswith('…') else 'ok' if reach == 'internet' else 'warn',
-                'guide': GUIDES[panel.mode][0] if panel.mode in GUIDES else '',
+                'guide': guide(panel.mode, False, room['players']),
                 'problem': {'text': issue[0], 'fixable': bool(issue[1]) and not panel.firewall.busy} if issue else None,
                 'members': room['members'], 'capacity': room['players'], 'notes': list(hub.notes)[-2:],
                 'ready': sum(1 for m in room['members'] if not m['host'] and not m['problem']),
@@ -845,8 +845,7 @@ class Backend:
                 status = f'Waiting for {room.get("host", "the host")} to start the game…'
             state.update({
                 'host': host, 'game': room.get('game', ''), 'status': status, 'tone': tone,
-                'guide': GUIDES[panel.mode][1].replace('{host}', room.get('host', 'the host'))
-                if panel.mode in GUIDES else '',
+                'guide': guide(panel.mode, True, room.get('players', 2), room.get('host', 'the host')),
                 'error': guest.error or '', 'members': room.get('members', []), 'capacity': room.get('players', 2),
             })
         return state

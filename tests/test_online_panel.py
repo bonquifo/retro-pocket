@@ -183,6 +183,14 @@ class TestJoining(unittest.TestCase):
         self.assertIn(b"Ana's game", lobby.melonds_announcement('Ana', 1))
         self.assertNotIn('127.0.0.1', guide)
 
+    def test_in_a_ds_room_for_more_than_two_everyone_joins_the_hosts_wireless_play(self):
+        """Only the room's host reaches every other player, so the game's own wireless play has to be theirs."""
+        self.assertIn('you host the wireless play', online_panel.guide('melonds', False, 4))
+        self.assertIn("join Ana's wireless play", online_panel.guide('melonds', True, 4, 'Ana'))
+        self.assertNotIn('wireless play', online_panel.guide('melonds', True, 2, 'Ana'))
+        self.assertEqual(online_panel.guide('dolphin', True, 4), online_panel.GUIDES['dolphin'][1])
+        self.assertEqual(online_panel.guide('lockstep', True, 4), '')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -86,8 +86,9 @@ class SessionTest(unittest.TestCase):
 
     def test_force_close_ends_the_whole_game_process_tree(self):
         # The worker starts the emulator; Force close must end both (Windows:
-        # the job object; POSIX: the process group).
-        with tempfile.TemporaryDirectory() as tmp:
+        # the job object; POSIX: the process group). Windows may still hold the killed
+        # processes' log for a moment after they end, so the folder may outlive the test.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             marker = root / 'grandchild.pid'
             script = ('import subprocess, sys, time\n'
