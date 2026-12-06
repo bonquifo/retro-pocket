@@ -4,12 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<!-- Version of this build. In the app, Retro Pocket fills it in from the running build. -->
+<!-- Version shown by the mockup. In the app, Retro Pocket sends the running build's version. -->
 <meta name="app-version" content="v1.0.0">
 <title>Retro-Pocket</title>
-<!-- What the app knows at start (the library, the version, the theme); empty when the page is opened on its own. -->
-<script id="rp-boot" type="application/json">{}</script>
-<!-- Picks the theme before first paint: the saved choice, else the system setting. -->
+<!-- Picks the theme before first paint (the saved choice, else the system setting); in the app, also sets the page's security policy. -->
 <script src="js/theme.js"></script>
 <link rel="icon" href="img/retro-pocket.png">
 <link rel="stylesheet" href="css/fonts.css">

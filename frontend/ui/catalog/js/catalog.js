@@ -1,9 +1,10 @@
 /* Retro-Pocket — Catalog UI behaviour
    Exported from the Catalog UI design. See README.md for the integration points.
    In the desktop app (RPApp.app, js/backend.js), the library, covers, playing, save states,
-   online play, updates and patch notes come from Retro Pocket. Opened on its own, the page
-   runs as the design's mockup on the sample library in js/retro-pocket-data.js. */
-(function () {
+   online play, updates and patch notes come from Retro Pocket, and this runs once the app has
+   sent what it knows (RPApp.start). Opened on its own, the page runs at once as the design's
+   mockup on the sample library in js/retro-pocket-data.js. */
+RPApp.start(function () {
   "use strict";
 
   const APP = !!(window.RPApp && window.RPApp.app);
@@ -2355,11 +2356,21 @@
           }, function () { return false; });
         }))
       : Promise.resolve(FAMILIES.map(function () { return false; }));
-    fontsReady.then(function (loaded) {
+    /* The start-up check also has a picture loaded the way covers are, straight from its place on disk */
+    const coverReady = BOOT.probe && BOOT.probe.cover ? new Promise(function (resolve) {
+      const img = new Image();
+      const timer = setTimeout(function () { resolve(false); }, 10000);
+      img.onload = function () { clearTimeout(timer); resolve(img.naturalWidth > 0); };
+      img.onerror = function () { clearTimeout(timer); resolve(false); };
+      img.src = BOOT.probe.cover;
+    }) : Promise.resolve(null);
+    Promise.all([fontsReady, coverReady]).then(function (results) {
+      const loaded = results[0];
       const fonts = {};
       FAMILIES.forEach(function (f, i) { fonts[f] = !!loaded[i]; });
       return RPApp.post("ready", {
         fonts: fonts,
+        cover: results[1],
         rendered: !!(els.sections.children.length || els.empty.innerHTML),
         games: ALL.length, listed: lib.length,
         errors: (RPApp.errors || []).slice(),
@@ -2368,4 +2379,4 @@
       });
     }).catch(function () { /* the app falls back to its classic window if it never hears */ });
   }
-})();
+});

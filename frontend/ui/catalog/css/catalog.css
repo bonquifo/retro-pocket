@@ -945,3 +945,12 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
+
+/* ───────── In the app: scrollbars that belong to the catalogue ─────────
+   Thin and in the theme's own colours rather than the system's grey bar with arrow buttons. Only
+   the standard properties: where a system draws its own overlay scrollbars (macOS, GNOME), it keeps
+   them. The dark stages (playing, in-game) get light-on-dark ones. */
+html.is-app { scrollbar-color: var(--hair) transparent; }
+html.is-app, html.is-app .od-scroll, html.is-app .group-menu, html.is-app .pal-list, html.is-app .launch,
+html.is-app .ig-stage, html.is-app .ol-body { scrollbar-width: thin; }
+html.is-app .launch, html.is-app .ingame { scrollbar-color: var(--stage-line) transparent; }

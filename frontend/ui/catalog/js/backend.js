@@ -1,39 +1,62 @@
 /* Retro-Pocket — the page's link to the app.
-   In the desktop app, Retro Pocket serves this page and puts what it knows at start into
-   #rp-boot (the library, the version, the theme, a secret for its requests). Requests go to
-   "api/…" beside the page, with that secret in a header. Opened on its own (a browser, the
-   design tool), #rp-boot is empty and the page runs as the mockup on its sample library.
-   Exposes window.RPApp: { app, boot, get(name, query), post(name, body) }. */
+   In the desktop app, Retro Pocket shows this page inside its own window (webui.py): the window opens
+   this folder's index.html straight from the app's files, as index.html#app=1 (and &theme=light or dark
+   when one was picked). There is no web server and no network: the page asks the app for what it
+   knows at start (the library, the version, the theme), and for everything after that, through the
+   window's bridge to the app, window.pywebview.api.get and .post, which answer {data} or {error, status}.
+   Opened on its own (a browser, the design tool), the page runs as the mockup on its sample library.
+   Exposes window.RPApp: { app, boot, get(name, query), post(name, body), start(fn) }. */
 (function () {
   "use strict";
-  let boot = {};
-  try { boot = JSON.parse(document.getElementById("rp-boot").textContent || "{}") || {}; } catch (e) { boot = {}; }
-  const app = !!boot.token && (location.protocol === "http:" || location.protocol === "https:");
+  let params;
+  try { params = new URLSearchParams(location.hash.slice(1)); } catch (e) { params = new URLSearchParams(""); }
+  const app = location.protocol === "file:" && params.get("app") === "1";
+
+  /* The bridge is there once the page has loaded */
+  const bridge = !app ? null : new Promise(function (resolve) {
+    function api() { return window.pywebview && window.pywebview.api; }
+    function check() {
+      const a = api();
+      if (a && typeof a.get === "function" && typeof a.post === "function") { resolve(a); return true; }
+      return false;
+    }
+    if (check()) return;
+    window.addEventListener("pywebviewready", check);
+    /* In case the event came and went before this page could hear it */
+    const timer = setInterval(function () { if (check()) clearInterval(timer); }, 100);
+  });
 
   function request(name, body, query) {
-    const opts = { method: body === undefined ? "GET" : "POST", cache: "no-store", headers: { "X-Retro-Pocket": boot.token } };
-    if (body !== undefined) {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(body);
-    }
-    const qs = query ? "?" + new URLSearchParams(query).toString() : "";
-    return fetch("api/" + name + qs, opts).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) {
-          const err = new Error((data && data.message) || "Retro-Pocket didn't answer (" + r.status + ")");
-          err.status = r.status;
-          throw err;
-        }
-        return data;
-      });
+    if (!bridge) return Promise.reject(new Error("Not in Retro-Pocket"));
+    return bridge.then(function (api) {
+      return body === undefined ? api.get(name, query || {}) : api.post(name, body);
+    }).then(function (reply) {
+      if (!reply || typeof reply !== "object") throw new Error("Retro-Pocket didn't answer");
+      if (reply.error) {
+        const err = new Error(reply.error);
+        err.status = reply.status;
+        throw err;
+      }
+      return reply.data;
     });
   }
 
   window.RPApp = {
     app: app,
-    boot: app ? boot : {},
+    boot: {},
     get: function (name, query) { return request(name, undefined, query); },
-    post: function (name, body) { return request(name, body || {}); }
+    post: function (name, body) { return request(name, body || {}); },
+    /* Run the page: at once as the mockup; in the app, once it has sent what it knows */
+    start: function (fn) {
+      if (!app) { fn(); return; }
+      function boot() {
+        request("boot").then(function (data) {
+          window.RPApp.boot = data || {};
+          setTimeout(fn, 0); /* Outside the promise, so an error in it is reported as one */
+        }, function () { setTimeout(boot, 500); });
+      }
+      boot();
+    }
   };
 
   if (!app) return;
@@ -60,8 +83,19 @@
     report("Blocked by the page's security policy: " + e.violatedDirective + " " + (e.blockedURI || ""), e.sourceFile, e.lineNumber, "");
   });
 
-  /* A file dropped on the window would open in place of the library */
+  /* An app window, not a web page: nothing dropped on it opens in place of the library, pictures
+     can't be dragged out of it, and it doesn't zoom (Ctrl or Cmd with the wheel, pinching, or
+     Ctrl or Cmd with + - 0) */
   ["dragover", "drop"].forEach(function (type) {
     window.addEventListener(type, function (e) { e.preventDefault(); });
+  });
+  window.addEventListener("dragstart", function (e) {
+    const t = e.target;
+    if (t && (t.tagName === "IMG" || t.tagName === "A")) e.preventDefault();
+  });
+  window.addEventListener("wheel", function (e) { if (e.ctrlKey || e.metaKey) e.preventDefault(); }, { passive: false });
+  window.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+  window.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ["+", "-", "=", "_", "0"].indexOf(e.key) !== -1) e.preventDefault();
   });
 })();

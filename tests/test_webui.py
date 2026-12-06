@@ -1,15 +1,18 @@
-"""The library page's server and backend (webui.py), with a stand-in library and stand-in games."""
-import http.client
+"""The library window (webui.py): its bridge to the app, its backend and how it opens, with a stand-in
+library and stand-in games."""
 import json
 import os
 from pathlib import Path
 import re
 import struct
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 import zlib
 
 import patch_notes
@@ -169,9 +172,27 @@ class HelpersTest(unittest.TestCase):
             self.assertEqual(webui.image_size(folder / 'b.jpg'), (160, 120))
             self.assertIsNone(webui.image_size(folder / 'c.gif'))
             self.assertIsNone(webui.image_size(folder / 'missing.png'))
-        self.assertEqual(webui.image_type(png(1, 1)), 'image/png')
-        self.assertEqual(webui.image_type(jpeg_head(1, 1)), 'image/jpeg')
-        self.assertIsNone(webui.image_type(b'<svg>'))
+
+    def test_addresses_of_files_on_this_computer(self):
+        # Covers are loaded straight from disk, wherever they are: any name must survive the trip
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'Box art é #1' / 'cover 50%.png'
+            url = webui.file_url(path, 123)
+            parts = urlsplit(url)
+            self.assertEqual((parts.scheme, parts.query, parts.fragment), ('file', 'v=123', ''))
+            self.assertNotIn(' ', url)
+            self.assertEqual(Path(url2pathname(parts.path)), path)
+            self.assertEqual(webui.file_url(path), url.split('?')[0])
+
+    def test_the_window_opens_the_app_s_own_files(self):
+        url = webui.page_url()
+        parts = urlsplit(url)
+        # After a #, not a ?: .NET's Uri (pywebview's way to WebView2) takes a ? as part of the file's name
+        self.assertEqual((parts.scheme, parts.query, parts.fragment), ('file', '', 'app=1'))
+        self.assertEqual(Path(url2pathname(parts.path)), (webui.UI_DIR / 'index.html').absolute())
+        self.assertEqual(urlsplit(webui.page_url('dark')).fragment, 'app=1&theme=dark')
+        self.assertEqual(urlsplit(webui.page_url('light')).fragment, 'app=1&theme=light')
+        self.assertEqual(urlsplit(webui.page_url('blue')).fragment, 'app=1')
 
     def test_words_for_the_page(self):
         self.assertEqual([webui.playtime(m) for m in (0, 59, 60, 61, 125)],
@@ -191,7 +212,7 @@ class HelpersTest(unittest.TestCase):
 
     def test_the_ui_check_needs_fonts_a_library_and_no_errors(self):
         backend = type('B', (), {})()
-        backend.ready, backend.report = threading.Event(), None
+        backend.ready, backend.report, backend.probe = threading.Event(), None, None
         with patch('webui.print', create=True):
             self.assertEqual(webui.check_result(backend), 1)
             backend.ready.set()
@@ -202,17 +223,41 @@ class HelpersTest(unittest.TestCase):
                         {**good, 'errors': ['TypeError: x is undefined']}):
                 backend.report = bad
                 self.assertEqual(webui.check_result(backend), 1, bad)
+            # The start-up check's picture, loaded the way covers are
+            backend.probe = {'cover': 'file:///check/cover.png'}
+            for cover, result in ((True, 0), (False, 1), (None, 1)):
+                backend.report = {**good, 'cover': cover}
+                self.assertEqual(webui.check_result(backend), result, cover)
+            backend.report = good
+            self.assertEqual(webui.check_result(backend), 1)
 
 
 class PageFilesTest(unittest.TestCase):
-    """The page in frontend/ui/catalog: what the app fills in is there, and everything it loads is served."""
+    """The page in frontend/ui/catalog: it loads only its own files, and runs no inline script."""
 
-    def test_the_marks_the_app_fills_in(self):
+    def test_the_page_loads_only_its_own_files(self):
         page = (webui.UI_DIR / 'index.html').read_text(encoding='utf-8')
-        self.assertEqual(page.count(webui.BOOT_MARK), 1)
-        self.assertEqual(page.count(webui.VERSION_MARK), 1)
+        scripts = re.findall(r'<script\b([^>]*)>(.*?)</script>', page, re.S)
+        self.assertEqual([re.search(r'src="([^"]+)"', a).group(1) for a, _ in scripts],
+                         ['js/theme.js', 'js/backend.js', 'js/retro-pocket-data.js', 'js/catalog.js'])
+        self.assertEqual([body.strip() for _, body in scripts], [''] * 4)  # The policy allows no inline script
+        self.assertNotIn('rp-boot', page)  # What the app knows comes through the bridge
+        for name in ('index.html', 'css/catalog.css', 'css/fonts.css'):
+            text = (webui.UI_DIR / name).read_text(encoding='utf-8')
+            # Nothing from the internet
+            self.assertIsNone(re.search(r'(?:src|href)="(?:https?:)?//|url\(["\']?(?:https?:)?//|@import', text), name)
 
-    def test_everything_the_page_loads_is_there_and_served(self):
+    def test_the_page_s_security_policy(self):
+        theme = (webui.UI_DIR / 'js' / 'theme.js').read_text(encoding='utf-8')
+        policy = ''.join(re.findall(r'"([^"]*)"', theme.split('csp.content =')[1].split(';\n')[0]))
+        directives = dict(d.strip().split(' ', 1) for d in policy.split(';') if d.strip())
+        self.assertEqual(directives['default-src'], "'none'")
+        self.assertEqual(directives['script-src'], "file: 'unsafe-eval'")  # eval: pywebview's bridge needs it
+        self.assertEqual((directives['img-src'], directives['font-src']), ('file: data:', 'file:'))
+        self.assertEqual((directives['connect-src'], directives['base-uri']), ("'none'", "'none'"))
+        self.assertNotIn('http', policy)
+
+    def test_everything_the_page_loads_is_there(self):
         page = (webui.UI_DIR / 'index.html').read_text(encoding='utf-8')
         wanted = re.findall(r'(?:src|href)="([^"#:]+)"', page)
         self.assertIn('js/catalog.js', wanted)
@@ -223,8 +268,7 @@ class PageFilesTest(unittest.TestCase):
             path = Path(os.path.normpath(webui.UI_DIR / name))
             relative = path.relative_to(webui.UI_DIR).as_posix()
             self.assertTrue(path.is_file(), name)
-            self.assertTrue(relative.startswith(webui.SERVED), relative)
-            self.assertIn(path.suffix, webui.TYPES, relative)
+            self.assertTrue(relative.startswith(webui.PAGE_FOLDERS), relative)  # The builds carry these
 
     def test_the_window_icon(self):
         self.assertTrue(webui.ICON.is_file())
@@ -290,18 +334,30 @@ class LibraryPayloadTest(BackendCase):
         covers.mkdir()
         (covers / 'gb-one.png').write_bytes(png(30, 40))
         one = self.payload('gb-one')
-        self.assertTrue(one['cover'].startswith('cover/gb-one?v='))
+        parts = urlsplit(one['cover'])  # The window loads it straight from its file
+        self.assertEqual(parts.scheme, 'file')
+        self.assertEqual(Path(url2pathname(parts.path)), (covers / 'gb-one.png').absolute())
+        self.assertRegex(parts.query, r'^v=\d+$')
         self.assertEqual((one['w'], one['h']), (30, 40))
-        self.assertEqual(self.backend.cover_file('gb-one'), (png(30, 40), 'image/png'))
-        self.assertIsNone(self.backend.cover_file('gb-gone'))
-        self.assertIsNone(self.backend.cover_file('not-a-game'))
+        self.assertIsNone(self.payload('gb-gone')['cover'])
+        (covers / 'nds-two.png').write_bytes(b'<svg onload="x()">')  # Not a picture: the page draws one
+        self.assertIsNone(self.payload('nds-two')['cover'])
         (covers / 'gb-gone.png').write_bytes(png(10, 10))  # As box art arriving would
         self.backend.box_art.drain = lambda: ['gb-gone']
         self.backend.tick()
         changed = self.backend.covers_since(0)
         self.assertEqual(changed['covers'], 1)
         self.assertEqual([c['id'] for c in changed['changed']], ['gb-gone'])
+        self.assertEqual(Path(url2pathname(urlsplit(changed['changed'][0]['cover']).path)),
+                         (covers / 'gb-gone.png').absolute())
         self.assertEqual(self.backend.covers_since(1)['changed'], [])
+
+    def test_a_picture_too_big_to_be_a_cover(self):
+        covers = self.library.root / 'covers'
+        covers.mkdir()
+        (covers / 'gb-one.png').write_bytes(png(30, 40))
+        with patch('covers.MAX_IMAGE_BYTES', 100):
+            self.assertIsNone(self.payload('gb-one')['cover'])
 
     def test_saved_slots_show_on_the_page(self):
         self.library.own('gb-one')
@@ -549,7 +605,7 @@ class EventsTest(BackendCase):
             backend.add_event('toast', '', f'event {n}')
         self.assertEqual(len(backend.state_payload()['events']), 3)
         self.assertEqual([e['message'] for e in backend.state_payload(after=2)['events']], ['event 2'])
-        self.assertEqual(backend.boot_payload('t')['after'], 2)  # A reload doesn't show them again
+        self.assertEqual(backend.boot_payload()['after'], 2)  # A reload doesn't show them again
         self.assertEqual(backend.state_payload(after=99)['events'], [])
         self.assertEqual(backend.shown_events, 3)
 
@@ -710,125 +766,81 @@ class OpenTest(BackendCase):
             backend.open('C:/Windows')
 
 
-class ServerTest(BackendCase):
+class BridgeTest(BackendCase):
+    """The screens' requests, as pywebview hands them over (window.pywebview.api.get and .post)."""
+
     def setUp(self):
         super().setUp()
         self.library.own('gb-one')
         covers = self.library.root / 'covers'
         covers.mkdir()
         (covers / 'gb-one.png').write_bytes(png(4, 6))
-        self.server = webui.Server(self.backend).start()
-        self.addCleanup(self.server.stop)
-        self.base = f'/{self.server.token}/'
+        self.bridge = webui.Bridge(self.backend)
 
-    def request(self, method, path, body=None, headers=None, page=False, host=None):
-        connection = http.client.HTTPConnection('127.0.0.1', self.server.port, timeout=10)
-        try:
-            sent = {'Host': host or self.server.host_header}
-            if page:
-                sent[webui.TOKEN_HEADER] = self.server.token
-            sent.update(headers or {})
-            if isinstance(body, (dict, list)):
-                body = json.dumps(body).encode()
-                sent.setdefault('Content-Type', 'application/json')
-            connection.request(method, path, body=body, headers=sent)
-            response = connection.getresponse()
-            return response.status, response.headers, response.read()
-        finally:
-            connection.close()
+    def test_pywebview_offers_the_screens_only_get_and_post(self):
+        # pywebview hands the screens every public method, and looks inside every public attribute
+        self.assertEqual([name for name in dir(self.bridge) if not name.startswith('_')], ['get', 'post'])
 
-    def api(self, name, body=None, **options):
-        status, _, data = self.request('GET' if body is None else 'POST', self.base + 'api/' + name, body,
-                                       page=True, **options)
-        return status, json.loads(data) if data else None
-
-    def test_the_page_comes_with_what_the_app_knows(self):
-        status, headers, body = self.request('GET', self.base)
-        self.assertEqual(status, 200)
-        self.assertEqual(headers['Content-Security-Policy'], webui.CSP)
-        self.assertEqual(headers['Content-Type'], 'text/html; charset=utf-8')
-        page = body.decode('utf-8')
-        self.assertNotIn(webui.BOOT_MARK, page)
-        self.assertIn('<meta name="app-version" content="v1.0.0">', page)
-        boot = json.loads(re.search(r'<script id="rp-boot" type="application/json">(.*?)</script>', page).group(1))
-        self.assertEqual((boot['token'], boot['version'], boot['platform']),
-                         (self.server.token, 'v1.0.0', os.sys.platform))
+    def test_what_the_screens_get_at_start(self):
+        boot = self.bridge.get('boot')['data']
+        self.assertEqual((boot['version'], boot['platform'], boot['theme'], boot['probe']),
+                         ('v1.0.0', sys.platform, None, None))
         self.assertEqual([g['id'] for g in boot['library']['games']][:2], ['gb-one', 'nds-two'])
         self.assertEqual(boot['state']['session'], None)
-        self.assertEqual(self.request('GET', self.base + 'index.html')[0], 200)
+        self.assertEqual(boot['after'], 0)
+        self.backend.set_theme('dark')
+        self.assertEqual(self.bridge.get('boot', {})['data']['theme'], 'dark')
 
-    def test_a_title_cant_end_the_boot_script(self):
-        self.library.games[0]['title'] = '</script><script>alert(1)</script> & more'
-        page = self.request('GET', self.base)[2].decode('utf-8')
-        boot = re.search(r'<script id="rp-boot" type="application/json">(.*?)</script>', page).group(1)
-        self.assertNotIn('<', boot)
-        self.assertEqual(json.loads(boot)['library']['games'][0]['title'], self.library.games[0]['title'])
+    def test_answers_travel_as_json(self):
+        # pywebview sends each answer to the screens as JSON: titles with quotes, slashes and more arrive whole
+        self.library.games[0]['title'] = '</script><script>alert(1)</script> "Quotes" \\ \'single\' é 🎮\n'
+        answer = self.bridge.get('library')
+        self.assertEqual(json.loads(json.dumps(answer))['data']['games'][0]['title'], self.library.games[0]['title'])
 
-    def test_only_this_window_gets_answers(self):
-        for path in ('/', '/index.html', '/wrong-token/', f'/{self.server.token}'):
-            self.assertEqual(self.request('GET', path)[0], 404, path)
-        for host in ('localhost:%d' % self.server.port, 'evil.example', '127.0.0.1'):
-            self.assertEqual(self.request('GET', self.base, host=host)[0], 404, host)
-        self.assertEqual(self.request('GET', self.base + 'api/state')[0], 403)  # No header
-        self.assertEqual(self.request('GET', self.base + 'api/state', headers={webui.TOKEN_HEADER: 'guess'})[0], 403)
-        self.assertEqual(self.api('state', headers={'Origin': 'https://evil.example'})[0], 403)
-        status, state = self.api('state', headers={'Origin': f'http://{self.server.host_header}'})
-        self.assertEqual((status, state['session']), (200, None))
-        self.assertEqual(self.request('POST', self.base + 'api/theme', {'theme': 'dark'})[0], 403)  # No header
+    def test_requests_the_app_cant_take(self):
+        self.assertEqual(self.bridge.post('theme', [1, 2]), {'error': 'Not an object', 'status': 400})
+        self.assertEqual(self.bridge.post('theme', {'theme': 'blue'}), {'error': 'Unknown theme', 'status': 400})
+        self.assertEqual(self.bridge.post('play', {'id': 42}), {'error': 'That game is not in the catalogue',
+                                                                'status': 400})
+        self.assertEqual(self.bridge.post('format-disk', {}), {'error': 'Unknown request', 'status': 404})
+        self.assertEqual(self.bridge.get('nothing'), {'error': 'Unknown request', 'status': 404})
+        self.assertEqual(self.bridge.get(None), {'error': 'Unknown request', 'status': 404})
         self.assertIsNone(self.backend.store.theme)
+        with patch.object(self.backend, 'library_payload', side_effect=RuntimeError('a bug')), \
+                patch('webui.traceback.print_exc') as printed:
+            self.assertEqual(self.bridge.get('library'), {'error': "Retro Pocket couldn't do that", 'status': 500})
+        printed.assert_called_once()  # In the log
 
-    def test_requests_must_be_modest_json_objects(self):
-        post = self.base + 'api/theme'
-        self.assertEqual(self.request('POST', post, b'{"theme":"dark"}', page=True,
-                                      headers={'Content-Type': 'text/plain'})[0], 415)
-        self.assertEqual(self.request('POST', post, b'{}', page=True, headers={
-            'Content-Type': 'application/json', 'Content-Length': str(webui.MAX_BODY + 1)})[0], 413)
-        status, _, body = self.request('POST', post, b'nope', page=True, headers={'Content-Type': 'application/json'})
-        self.assertEqual((status, json.loads(body)['message']), (400, 'Not JSON'))
-        self.assertEqual(self.api('theme', [1, 2]), (400, {'ok': False, 'message': 'Not an object'}))
-        self.assertEqual(self.api('theme', {'theme': 'blue'}), (400, {'ok': False, 'message': 'Unknown theme'}))
-        self.assertEqual(self.api('format-disk', {})[0], 404)
-        self.assertEqual(self.api('nothing')[0], 404)
-        self.assertEqual(self.request('POST', self.base + 'css/catalog.css', {}, page=True)[0], 403)
-
-    def test_the_page_files_and_nothing_else(self):
-        for path, kind in (('css/catalog.css', 'text/css; charset=utf-8'), ('js/catalog.js', 'text/javascript; charset=utf-8'),
-                           ('fonts/anton-latin.woff2', 'font/woff2'), ('img/retro-pocket.png', 'image/png')):
-            status, headers, body = self.request('GET', self.base + path)
-            self.assertEqual((status, headers['Content-Type']), (200, kind), path)
-            self.assertEqual(body, (webui.UI_DIR / path).read_bytes())
-        for path in ('README.md', 'css/../index.html', 'css/..%2F..%2Fwebui.py', 'css%5Ccatalog.css', 'js/missing.js',
-                     'assets/covers/credits.json', 'fonts/OFL-Anton.md', '%2Fetc/passwd', 'css/%00.css'):
-            self.assertEqual(self.request('GET', self.base + path)[0], 404, path)
-
-    def test_covers(self):
-        status, headers, body = self.request('GET', self.base + 'cover/gb-one?v=1')
-        self.assertEqual((status, headers['Content-Type'], body), (200, 'image/png', png(4, 6)))
-        self.assertIn('immutable', headers['Cache-Control'])
-        for game_id in ('nds-two', 'no-such-game', '..%2Fcovers%2Fgb-one', '-x'):
-            self.assertEqual(self.request('GET', self.base + 'cover/' + game_id)[0], 404, game_id)
-
-    def test_the_page_s_requests_reach_the_backend(self):
-        self.assertEqual(self.api('favorite', {'id': 'gb-one', 'fav': True}), (200, {'ok': True}))
-        self.assertEqual(self.api('theme', {'theme': 'light'}), (200, {'ok': True}))
-        self.assertEqual(self.api('view', {'all': True}), (200, {'ok': True}))
+    def test_the_screens_requests_reach_the_backend(self):
+        ok = {'data': {'ok': True}}
+        self.assertEqual(self.bridge.post('favorite', {'id': 'gb-one', 'fav': True}), ok)
+        self.assertEqual(self.bridge.post('theme', {'theme': 'light'}), ok)
+        self.assertEqual(self.bridge.post('view', {'all': True}), ok)
         self.assertEqual((self.backend.store.favorites, self.backend.store.theme, self.backend.show_all),
                          ({'gb-one'}, 'light', True))
-        status, library = self.api('library')
-        self.assertEqual((status, library['show_all']), (200, True))
-        self.assertEqual(self.api('covers', headers=None)[0], 200)
-        self.assertEqual(self.api('play', {'id': 'gb-gone'})[1]['message'], 'This game is not in your collection.')
-        self.assertEqual(self.api('stop', {})[1]['message'], 'No game is running.')
-        self.assertEqual(self.api('player', {'command': 'reset'})[1]['message'], 'No game is running.')
-        self.assertEqual(self.api('online', {'action': 'host'})[1]['message'], 'Online play is closed.')
-        self.assertEqual(self.api('update', {'action': 'install'})[1]['message'], 'There is no update to install.')
-        self.assertEqual(self.api('open', {'what': 'releases'}), (200, {'ok': True}))
-        self.assertEqual(self.api('ready', {'fonts': {'Anton': True}, 'rendered': True}), (200, {'ok': True}))
+        self.assertEqual(self.bridge.get('library')['data']['show_all'], True)
+        covers = self.bridge.get('covers', {'since': 0})['data']
+        self.assertEqual((covers['covers'], covers['changed']), (0, []))
+
+        def message(name, body):
+            return self.bridge.post(name, body)['data']['message']
+        self.assertEqual(message('play', {'id': 'gb-gone'}), 'This game is not in your collection.')
+        self.assertEqual(message('stop', {}), 'No game is running.')
+        self.assertEqual(message('player', {'command': 'reset'}), 'No game is running.')
+        self.assertEqual(message('online', {'action': 'host'}), 'Online play is closed.')
+        self.assertEqual(message('update', {'action': 'install'}), 'There is no update to install.')
+        self.assertEqual(self.bridge.post('open', {'what': 'releases'}), ok)
+        self.assertEqual(self.bridge.post('rescan'), ok)
+        self.assertEqual(self.bridge.post('ready', {'fonts': {'Anton': True}, 'rendered': True}), ok)
         self.assertTrue(self.backend.ready.is_set())
         self.assertEqual(self.backend.report['rendered'], True)
-        self.assertEqual(self.api('error', {'message': 'x is undefined', 'source': 'catalog.js'}), (200, {'ok': True}))
-        state = self.api('state', headers=None)[1]
+        self.assertEqual(self.bridge.post('error', {'message': 'x is undefined', 'source': 'catalog.js'}), ok)
+        self.backend.add_event('toast', '', 'hello')
+        state = self.bridge.get('state', {'after': 0})['data']
         self.assertEqual(set(state), {'rev', 'covers', 'scanning', 'scan', 'events', 'session', 'update', 'online'})
+        self.assertEqual([e['message'] for e in state['events']], ['hello'])
+        self.assertEqual(self.bridge.get('state', {'after': state['events'][-1]['id']})['data']['events'], [])
+        self.assertEqual(len(self.bridge.get('state', {'after': 'soon'})['data']['events']), 1)  # Not a number
 
     def test_patch_notes(self):
         answer = [{'version': 'v1.0.0', 'name': 'First', 'date': '2026-01-01', 'url': '', 'notes': {}}]
@@ -838,15 +850,83 @@ class ServerTest(BackendCase):
             calls.append(repository)
             return answer
         self.backend.releases = patch_notes.Releases(self.library.root, 'someone/retro-pocket', fetcher=fetch)
-        status, notes = self.api('notes')
-        self.assertEqual(status, 200)
+        self.assertIn('data', self.bridge.get('notes'))
         self.assertTrue(wait_for(lambda: not self.backend.releases.busy))
-        self.assertEqual(self.api('notes')[1]['releases'], answer)
-        self.api('notes')
+        self.assertEqual(self.bridge.get('notes')['data']['releases'], answer)
+        self.bridge.get('notes')
         self.assertEqual(len(calls), 1)  # Asked recently
-        self.api('notes', {})  # Try again
+        self.bridge.post('notes')  # Try again
         self.assertTrue(wait_for(lambda: len(calls) == 2 and not self.backend.releases.busy))
         self.assertEqual(calls, ['someone/retro-pocket'] * 2)
+
+
+class RunTest(BackendCase):
+    """run(): the window opens the library's own files and hands the screens the bridge; nothing is served."""
+
+    def open_window(self, check, theme=None):
+        seen = {}
+        backend = self.backend
+
+        class Window:
+            def __init__(self):
+                self.events = type('Events', (), {'shown': threading.Event()})()
+                self.events.shown.set()
+
+            def destroy(self):
+                seen['destroyed'] = True
+
+        class FakeWebview:
+            screens = []
+
+            @staticmethod
+            def create_window(title, url, **options):
+                seen.update(title=title, url=url, options=options)
+                return Window()
+
+            @staticmethod
+            def start(**options):
+                # The screens start: they ask for what the app knows, load the check's picture and report in
+                seen['start'] = options
+                bridge = seen['options']['js_api']
+                boot = bridge.get('boot')['data']
+                seen['probe'] = boot['probe']
+                if boot['probe']:
+                    picture = Path(url2pathname(urlsplit(boot['probe']['cover']).path))
+                    seen['picture'] = picture
+                    seen['loaded'] = picture.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+                bridge.post('ready', {'fonts': {'Anton': True}, 'rendered': True, 'errors': [],
+                                      'cover': seen.get('loaded')})
+        if theme:
+            backend.set_theme(theme)
+        with patch('webui.load_webview', return_value=(FakeWebview, None)), \
+                patch('webui.Backend', return_value=backend), \
+                patch('webui.wake_mac_app'), patch('faulthandler.dump_traceback_later') as watchdog:
+            seen['result'] = webui.run(self.library, check=check)
+        seen['watchdog'] = watchdog.called
+        return seen
+
+    def test_the_library_window(self):
+        seen = self.open_window(check=False, theme='dark')
+        self.assertEqual((seen['title'], seen['url'], seen['result']), ('Retro Pocket', webui.page_url('dark'), 0))
+        self.assertTrue(seen['url'].startswith('file:'))
+        options = seen['options']
+        self.assertIsInstance(options['js_api'], webui.Bridge)
+        self.assertEqual((options['hidden'], options['text_select'], options['background_color']),
+                         (False, False, '#111215'))
+        self.assertEqual(seen['start'], {'gui': None, 'private_mode': True, 'icon': webui.window_icon()})
+        self.assertIsNone(seen['probe'])
+        self.assertFalse(seen['watchdog'])
+
+    def test_the_start_up_check(self):
+        seen = self.open_window(check=True)
+        self.assertEqual((seen['url'], seen['options']['hidden'], seen['result']), (webui.page_url(), True, 0))
+        self.assertTrue(seen['watchdog'])  # It can't hang
+        picture = seen['picture']
+        self.assertTrue(seen['loaded'])
+        self.assertIn(' ', picture.parent.name)  # A cover's address must survive spaces and accents
+        self.assertIn('é', picture.parent.name)
+        self.assertFalse(picture.parent.parent.exists())  # Deleted afterwards
+        self.assertTrue(wait_for(lambda: seen.get('destroyed')))  # The check closes its window
 
 
 if __name__ == '__main__':

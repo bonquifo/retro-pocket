@@ -1,36 +1,31 @@
-"""Retro Pocket's library window: the catalogue page in frontend/ui/catalog, shown in a native web view.
+"""Retro Pocket's library window: the catalogue in frontend/ui/catalog, built into the app's own window.
 
-The page is plain HTML, CSS and JavaScript. This module serves it from a small
-web server on 127.0.0.1, answers its requests (the library, covers, playing a
-game, save states, online play, updates and patch notes) and shows it with
-pywebview: Microsoft Edge WebView2 on Windows, WebKit on macOS and Linux.
+The library's screens are plain HTML, CSS and JavaScript, drawn inside Retro
+Pocket's window by the system's own web view through pywebview: Microsoft Edge
+WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux. No web browser is
+involved and nothing is served: the window opens the files in the app's folder
+(index.html#app=1) and the screens talk to this module in-process, through the
+web view's bridge to Python (Bridge below: window.pywebview.api.get and .post).
 Where no web view can be had (Windows without WebView2, Linux without
 WebKitGTK), app.py opens the classic window (app.App) instead.
 
-Only this window can use the server: it answers only under a random path that
-the window is opened at, only to requests addressed to 127.0.0.1 at its port
-(so no website can reach it by pointing a name at this computer), and the
-page's requests carry a header with that secret, which other sites' pages
-can't send.
-
-The page keeps no state of its own: favourites, time played and the light or
+The screens keep no state of their own: favourites, time played and the light or
 dark choice are kept in <data dir>/library-state.json.
 """
 import json
 import os
 from collections import deque
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
-import secrets
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
-from urllib.parse import parse_qs, unquote, urlsplit
 
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 
@@ -44,19 +39,10 @@ from library import DEFAULT_SERIES  # noqa: E402
 from session import EmulatorSession, exit_message  # noqa: E402
 
 UI_DIR = compat.APP_DIR / 'frontend' / 'ui' / 'catalog'
-SERVED = ('css/', 'js/', 'fonts/', 'img/')  # What the server hands out besides index.html
+PAGE_FOLDERS = ('css/', 'js/', 'fonts/', 'img/')  # What index.html loads, and what the builds carry
 ICON = UI_DIR / 'img' / 'retro-pocket.ico'
 ICON_PNG = UI_DIR / 'img' / 'retro-pocket.png'
-TOKEN_HEADER = 'X-Retro-Pocket'
 STATE_FILE = 'library-state.json'
-BOOT_MARK = '<script id="rp-boot" type="application/json">{}</script>'
-VERSION_MARK = '<meta name="app-version" content="v1.0.0">'
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-       "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-         '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.woff2': 'font/woff2',
-         '.png': 'image/png', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8'}
-MAX_BODY = 64 * 1024
 PLAYING_AFTER = 4      # Seconds before an emulator that doesn't report in counts as playing
 BUILT_IN_WAIT = 30     # The built-in player says when its first frame is up; at most this long (online waits)
 FORCE_AFTER = 5        # Seconds after asking a game to close before Force close is offered
@@ -129,12 +115,11 @@ def image_size(path):
     return None
 
 
-def image_type(data):
-    if data[:8] == b'\x89PNG\r\n\x1a\n':
-        return 'image/png'
-    if data[:3] == b'\xff\xd8\xff':
-        return 'image/jpeg'
-    return None
+def file_url(path, version=None):
+    """The file: address of a file on this computer: the window loads it straight from disk. With a version
+    (the file's modification time), a changed picture gets a new address and isn't shown from memory."""
+    url = Path(path).absolute().as_uri()
+    return url if version is None else f'{url}?v={version}'
 
 
 def playtime(minutes):
@@ -333,6 +318,7 @@ class Backend:
         self.restarting = False
         self.ready = threading.Event()  # The page has started
         self.report = None              # What it said when it did
+        self.probe = None               # --check-ui: {'cover': address} of a picture the screens must load
         self.timed_out = False
         self.window = None
         self.quit = threading.Event()
@@ -491,8 +477,9 @@ class Backend:
         if path is not None:
             size = image_size(path)
             try:
-                if size is not None:
-                    info = (Path(path), size[0], size[1], path.stat().st_mtime_ns)
+                stat = path.stat()
+                if size is not None and stat.st_size <= covers.MAX_IMAGE_BYTES:
+                    info = (Path(path), size[0], size[1], stat.st_mtime_ns)
             except OSError:
                 info = None
         self._covers[game_id] = info
@@ -541,7 +528,7 @@ class Backend:
             'release': release, 'bytes': size, 'approx': approx, 'fav': game_id in self.store.favorites,
             'mins': int(played.get('mins', 0)), 'last': int(last * 1000) if last else None,
             'states': states, 'saves': saves, 'online': bool(owned and lobby.online_mode(game)),
-            'cover': f'cover/{game_id}?v={info[3]}' if info else None,
+            'cover': file_url(info[0], info[3]) if info else None,
             'w': info[1] if info else None, 'h': info[2] if info else None,
         }
 
@@ -569,26 +556,9 @@ class Backend:
             for game_id in changed:
                 info = self.cover_info(self.game(game_id))
                 if info is not None:
-                    result.append({'id': game_id, 'cover': f'cover/{game_id}?v={info[3]}', 'w': info[1],
+                    result.append({'id': game_id, 'cover': file_url(info[0], info[3]), 'w': info[1],
                                    'h': info[2]})
             return {'covers': self.cover_seq, 'changed': result}
-
-    def cover_file(self, game_id):
-        """(bytes, content type) of a game's cover, or None."""
-        with self.lock:
-            try:
-                info = self.cover_info(self.game(game_id))
-            except ValueError:
-                return None
-        if info is None:
-            return None
-        try:
-            with open(info[0], 'rb') as file:
-                data = file.read(covers.MAX_IMAGE_BYTES + 1)
-        except OSError:
-            return None
-        kind = image_type(data)
-        return (data, kind) if kind and len(data) <= covers.MAX_IMAGE_BYTES else None
 
     # ----- Choices the page remembers -------------------------------------------------------
 
@@ -997,173 +967,81 @@ class Backend:
                 'session': self.session_state(), 'update': self.update_state(), 'online': self.online_state(),
             }
 
-    def boot_payload(self, token):
+    def boot_payload(self):
+        """What the screens need to draw the library the moment they start."""
         with self.lock:
-            return {'token': token, 'version': version_tag(self.build.version) if self.build else None,
+            return {'version': version_tag(self.build.version) if self.build else None,
                     'theme': self.store.theme, 'platform': sys.platform, 'library': self.library_payload(),
-                    'state': self.state_payload(), 'after': self.shown_events}
+                    'state': self.state_payload(), 'after': self.shown_events, 'probe': self.probe}
 
 
-# ----- The page's server ----------------------------------------------------------------------
+# ----- The bridge between the screens and the app --------------------------------------------------
 
-def _json_for_html(data):
-    text = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
-    return text.replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+class UnknownRequest(Exception):
+    pass
 
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = 'RetroPocket'
-    sys_version = ''
-    protocol_version = 'HTTP/1.1'
+def _number(value):
+    """A whole number from the screens, or -1."""
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return -1
 
-    def log_message(self, format, *args):
-        pass  # Every poll would land in the log
 
-    def _send(self, status, body=b'', content_type='application/json', headers=None):
-        self.send_response(status)
-        self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Referrer-Policy', 'no-referrer')
-        for name, value in (headers or {'Cache-Control': 'no-store'}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        if self.command != 'HEAD':
-            self.wfile.write(body)
+class Bridge:
+    """What the library's screens can ask of the app.
 
-    def _json(self, data, status=200):
-        self._send(status, json.dumps(data, ensure_ascii=False).encode('utf-8'))
+    pywebview gives the screens this object's public methods, get and post, as window.pywebview.api.get and
+    .post (the page's RPApp.get and RPApp.post), and runs each call on a thread of its own. Its own
+    attributes start with _ so that pywebview offers the screens nothing else. Every answer is
+    {'data': ...}, or {'error': message, 'status': code} for a request the app can't take."""
 
-    def _route(self):
-        """(the path after /<token>/, query), or None when the request isn't this window's."""
-        server = self.server
-        if self.headers.get('Host', '') != server.host_header:
-            return None  # Another name pointed at this computer: not ours
-        parts = urlsplit(self.path)
-        prefix = f'/{server.token}/'
-        if not parts.path.startswith(prefix):
-            return None
-        return unquote(parts.path[len(prefix):]), parse_qs(parts.query)
+    def __init__(self, backend):
+        self._backend = backend
 
-    def _page_request(self):
-        """The page's own request: its header, and (if the browser says) its own origin."""
-        if not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ''), self.server.token):
-            return False
-        origin = self.headers.get('Origin')
-        return origin is None or origin == f'http://{self.server.host_header}'
+    def get(self, name, query=None):
+        return self._answer(self._get, name, query)
 
-    def do_GET(self):
+    def post(self, name, data=None):
+        return self._answer(self._post, name, data)
+
+    @staticmethod
+    def _answer(handler, name, data):
+        if data is None:
+            data = {}
+        if not isinstance(name, str):
+            return {'error': 'Unknown request', 'status': 404}
+        if not isinstance(data, dict):
+            return {'error': 'Not an object', 'status': 400}
         try:
-            route = self._route()
-            if route is None:
-                return self._send(404, b'', 'text/plain')
-            path, query = route
-            if path in ('', 'index.html'):
-                return self._index()
-            if path.startswith('api/'):
-                if not self._page_request():
-                    return self._send(403, b'', 'text/plain')
-                return self._api_get(path[4:], query)
-            if path.startswith('cover/'):
-                return self._cover(path[6:])
-            return self._static(path)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
+            return {'data': handler(name, data)}
+        except UnknownRequest:
+            return {'error': 'Unknown request', 'status': 404}
+        except ValueError as exc:
+            return {'error': str(exc), 'status': 400}
         except Exception:
             traceback.print_exc()
-            self._send(500, b'', 'text/plain')
+            return {'error': "Retro Pocket couldn't do that", 'status': 500}
 
-    def do_POST(self):
-        try:
-            route = self._route()
-            if route is None:
-                return self._send(404, b'', 'text/plain')
-            path, _ = route
-            if not path.startswith('api/') or not self._page_request():
-                return self._send(403, b'', 'text/plain')
-            if self.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
-                return self._send(415, b'', 'text/plain')
-            try:
-                length = int(self.headers.get('Content-Length', '0'))
-            except ValueError:
-                length = -1
-            if not 0 <= length <= MAX_BODY:
-                return self._send(413, b'', 'text/plain')
-            try:
-                data = json.loads(self.rfile.read(length) or b'{}')
-            except ValueError:
-                return self._json({'ok': False, 'message': 'Not JSON'}, 400)
-            if not isinstance(data, dict):
-                return self._json({'ok': False, 'message': 'Not an object'}, 400)
-            try:
-                self._json(self._api_post(path[4:], data))
-            except ValueError as exc:
-                self._json({'ok': False, 'message': str(exc)}, 400)
-            except KeyError:
-                self._send(404, b'', 'text/plain')
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
-        except Exception:
-            traceback.print_exc()
-            self._send(500, b'', 'text/plain')
-
-    def _index(self):
-        try:
-            page = (UI_DIR / 'index.html').read_text(encoding='utf-8')
-        except OSError:
-            return self._send(404, b'', 'text/plain')
-        backend = self.server.backend
-        boot = backend.boot_payload(self.server.token)
-        page = page.replace(BOOT_MARK, f'<script id="rp-boot" type="application/json">{_json_for_html(boot)}</script>', 1)
-        if boot['version']:
-            page = page.replace(VERSION_MARK, f'<meta name="app-version" content="{boot["version"]}">', 1)
-        self._send(200, page.encode('utf-8'), TYPES['.html'],
-                   {'Cache-Control': 'no-store', 'Content-Security-Policy': CSP})
-
-    def _static(self, path):
-        clean = PurePosixPath(path)
-        if ('\\' in path or '\0' in path or clean.is_absolute() or '..' in clean.parts
-                or not path.startswith(SERVED) or clean.suffix not in TYPES):
-            return self._send(404, b'', 'text/plain')
-        file = UI_DIR.joinpath(*clean.parts)
-        try:
-            if compat.is_link(file) or not file.resolve().is_relative_to(UI_DIR.resolve()) or not file.is_file():
-                return self._send(404, b'', 'text/plain')
-            body = file.read_bytes()
-        except OSError:
-            return self._send(404, b'', 'text/plain')
-        self._send(200, body, TYPES[clean.suffix], {'Cache-Control': 'no-cache'})
-
-    def _cover(self, game_id):
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', game_id):
-            return self._send(404, b'', 'text/plain')
-        found = self.server.backend.cover_file(game_id)
-        if found is None:
-            return self._send(404, b'', 'text/plain')
-        data, kind = found
-        self._send(200, data, kind, {'Cache-Control': 'private, max-age=31536000, immutable'})
-
-    def _api_get(self, name, query):
-        backend = self.server.backend
-
-        def number(key):
-            try:
-                return int(query.get(key, ['-1'])[0])
-            except ValueError:
-                return -1
+    def _get(self, name, query):
+        backend = self._backend
+        if name == 'boot':
+            return backend.boot_payload()
         if name == 'state':
-            after = number('after')
-            return self._json(backend.state_payload(after if after >= 0 else None))
+            after = _number(query.get('after'))
+            return backend.state_payload(after if after >= 0 else None)
         if name == 'library':
-            return self._json(backend.library_payload())
+            return backend.library_payload()
         if name == 'covers':
-            return self._json(backend.covers_since(number('since')))
+            return backend.covers_since(_number(query.get('since')))
         if name == 'notes':
-            return self._json(backend.notes())
-        return self._send(404, b'', 'text/plain')
+            return backend.notes()
+        raise UnknownRequest(name)
 
-    def _api_post(self, name, data):
-        backend = self.server.backend
+    def _post(self, name, data):
+        backend = self._backend
         if name == 'ready':
             backend.page_ready(data)
             return {'ok': True}
@@ -1198,30 +1076,16 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok': True}
         if name == 'notes':
             return backend.notes(force=True)
-        raise KeyError(name)
+        raise UnknownRequest(name)
 
 
-class Server(ThreadingHTTPServer):
-    """The page's server, on 127.0.0.1 at a port the system picks, under a random path."""
-    daemon_threads = True
-    allow_reuse_address = False
-
-    def __init__(self, backend):
-        super().__init__(('127.0.0.1', 0), Handler)
-        self.backend = backend
-        self.token = secrets.token_urlsafe(24)
-        self.port = self.server_address[1]
-        self.host_header = f'127.0.0.1:{self.port}'
-        self.url = f'http://{self.host_header}/{self.token}/'
-
-    def start(self):
-        threading.Thread(target=self.serve_forever, kwargs={'poll_interval': 0.5}, name='library-server',
-                         daemon=True).start()
-        return self
-
-    def stop(self):
-        self.shutdown()
-        self.server_close()
+def page_url(theme=None):
+    """The address the window opens: index.html in the app's folder, marked as the app's (#app=1), with the
+    light or dark choice when there is one, so the very first paint is in the right colours. (After a #, not
+    a ?: on Windows, pywebview hands the address over as a .NET Uri, which reads a ? in a file: address as
+    part of the file's name.)"""
+    url = file_url(UI_DIR / 'index.html') + '#app=1'
+    return url + f'&theme={theme}' if theme in ('light', 'dark') else url
 
 
 # ----- The window ---------------------------------------------------------------------------------
@@ -1260,8 +1124,8 @@ class _BridgeThread(threading.Thread):
 
 
 def quiet_bridge_threads():
-    """pywebview sets up its JavaScript bridge (which the page doesn't use) from a thread that waits for the
-    web view's answer with no time limit. If the window closes first (on a Mac: right after the page
+    """pywebview sets up its JavaScript bridge, and answers each of the screens' calls, from threads that wait
+    for the web view with no time limit. If the window closes first (on a Mac: right after the page
     reported in), the answer never comes and that thread kept the program from ending. Its threads are
     now daemons, which don't hold the program up."""
     import webview.util
@@ -1353,17 +1217,21 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
         faulthandler.dump_traceback_later(READY_TIMEOUT + 90, exit=True)
     webview, gui = load_webview()
     if check:
-        print(f'UI check: opening the page in a hidden window ({gui or sys.platform})', file=sys.stderr)
+        print(f'UI check: opening the library in a hidden window ({gui or sys.platform})', file=sys.stderr)
     backend = Backend(library, core_path, show_all=show_all, download_covers=download_covers,
                       check_updates=check_updates)
-    server = Server(backend).start()
-    backend.start()
-    dark = backend.store.theme == 'dark' or (backend.store.theme is None and system_dark())
-    width, height = window_size(webview)
+    probe_dir = None
     try:
+        if check:
+            probe_dir, backend.probe = cover_probe()
+        backend.start()
+        theme = backend.store.theme
+        dark = theme == 'dark' or (theme is None and system_dark())
+        width, height = window_size(webview)
         window = webview.create_window(
-            'Retro Pocket', server.url, width=width, height=height, min_size=(800, 600), hidden=check,
-            background_color='#111215' if dark else '#F2F3F5', text_select=False)
+            'Retro Pocket', page_url(theme), js_api=Bridge(backend), width=width, height=height,
+            min_size=(800, 600), hidden=check, background_color='#111215' if dark else '#F2F3F5',
+            text_select=False)
         backend.window = window
         threading.Thread(target=watch_start, args=(backend, window, gui, check), name='page-watch',
                          daemon=True).start()
@@ -1376,17 +1244,28 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
             raise Unavailable(f"the window couldn't open ({exc})") from exc
     finally:
         backend.close()
-        server.stop()
+        if probe_dir is not None:
+            shutil.rmtree(probe_dir, ignore_errors=True)
     if check:
         print('UI check: the window closed', file=sys.stderr)
         return check_result(backend)
     if backend.timed_out:
-        raise Unavailable("the library page didn't start")
+        raise Unavailable("the library didn't start")
     return 0
 
 
+def cover_probe():
+    """--check-ui: (folder, probe) for a picture loaded the way covers are, from its own place on disk (a
+    copy of the app icon, in a folder whose name has a space and an accent). The folder is deleted after."""
+    folder = Path(tempfile.mkdtemp(prefix='retro-pocket-cover-check-'))
+    picture = folder / 'Box art é' / 'cover.png'
+    picture.parent.mkdir()
+    shutil.copyfile(ICON_PNG, picture)
+    return folder, {'cover': file_url(picture, picture.stat().st_mtime_ns)}
+
+
 def check_result(backend):
-    """--check-ui: whether the page started, with its fonts, and without errors."""
+    """--check-ui: whether the library started, with its fonts and pictures, and without errors."""
     report = backend.report
     if not backend.ready.is_set() or report is None:
         print('UI check: the page did not start', file=sys.stderr)
@@ -1399,6 +1278,8 @@ def check_result(backend):
     problems += [f'page error: {error}' for error in report.get('errors') or ()]
     if not report.get('rendered'):
         problems.append('the library did not render')
+    if backend.probe and report.get('cover') is not True:
+        problems.append('a cover picture did not load')
     for problem in problems:
         print(f'UI check: {problem}', file=sys.stderr)
     return 1 if problems else 0

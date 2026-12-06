@@ -18,8 +18,9 @@ pygame-ce and emulators, as playing a game would:
     them) and report their version or usage; on macOS, Apple's code
     signatures are checked too
   - --launcher PATH: the build's own launcher starts app.py (--help)
-  - --check-ui: the library page opens in the system's web view (in a hidden
-    window), loads its fonts, draws the library and reports no errors
+  - --check-ui: the library opens in Retro Pocket's window, drawn by the
+    system's web view (hidden), loads its fonts and a picture the way covers
+    are loaded, draws the library and reports no errors
   - --notarized (macOS): the app is notarized, with the ticket stapled, and
     Gatekeeper accepts it; Python, the mGBA core and each emulator are
     signed by the same Developer ID team, with the hardened runtime
@@ -185,7 +186,8 @@ def main(argv=None):
                 raise RuntimeError(f'exit {code}; output:' + chr(10) + output[-6000:])
             report = json.loads(line[len('UI check: '):])
             fonts = ', '.join(sorted(report.get('fonts') or ()))
-            return (f"{report.get('games')} games ({report.get('listed')} shown), fonts {fonts}, "
+            cover = 'loaded' if report.get('cover') else 'not loaded'
+            return (f"{report.get('games')} games ({report.get('listed')} shown), fonts {fonts}, a cover {cover}, "
                     f"{report.get('size')}, {str(report.get('agent'))[:90]}")
         checks.run('library page', library_page)
 

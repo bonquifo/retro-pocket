@@ -19,7 +19,7 @@ No version includes or downloads games. To build them yourself, run `tools/build
 
 ### The library
 
-Retro Pocket opens on its library page (`frontend/ui/catalog`), shown in the web view your system already has: Microsoft Edge WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux. It lists **your collection**, grouped by system:
+Retro Pocket opens on its library, built into its own window: the screens in `frontend/ui/catalog`, drawn by the web view your system already has (Microsoft Edge WebView2 on Windows, WebKit on macOS and WebKitGTK on Linux). No browser opens and nothing is served: the window loads the library from Retro Pocket's own files and talks to Retro Pocket directly. It lists **your collection**, grouped by system:
 
 - **Browse:** the system tabs filter the list, and **Sort** orders it by console, title, year, recently played or franchise. Click a cover to open the game's page. **Full catalog** also shows every catalogued release, including ones you don't have yet and ones that can't be played here; `--all` starts there.
 - **Search:** **Search games** or `/` finds games by title, system, year or series.
@@ -27,7 +27,7 @@ Retro Pocket opens on its library page (`frontend/ui/catalog`), shown in the web
 - **While a game runs:** the library shows it, and its **Menu** (Esc) saves, loads or resets the game (for games in Retro Pocket's own window; see Saves) and quits it. If a game doesn't close, **Force close** ends it.
 - **Patch Notes/Change log** shows what changed in each release, read from GitHub. The light and dark button switches the theme; until you pick one, the library follows your computer's setting.
 
-Where there is no web view, or with `--classic` (or `RETRO_POCKET_CLASSIC=1`), Retro Pocket opens its classic library window instead. `app.py --check-ui` opens the page in a hidden window and checks that it starts with its fonts and without errors, as CI does for every build.
+Where there is no web view, or with `--classic` (or `RETRO_POCKET_CLASSIC=1`), Retro Pocket opens its classic library window instead. `app.py --check-ui` opens the library in a hidden window and checks that it starts with its fonts and a cover picture and without errors, as CI does for every build.
 
 ### The classic window
 
