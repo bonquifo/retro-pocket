@@ -230,6 +230,18 @@ class PageFilesTest(unittest.TestCase):
         self.assertTrue(webui.ICON.is_file())
         self.assertEqual(webui.ICON.read_bytes()[:4], b'\0\0\1\0')
 
+    def test_each_system_gets_an_icon_it_can_read(self):
+        # GTK can't read the .ico's compressed images: a PNG there, or the window never appears
+        self.assertEqual(webui.ICON_PNG.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+        cases = ((True, False, 'C:/Retro Pocket/python/pythonw.exe', str(webui.ICON)),
+                 (False, False, '/opt/retro-pocket/.venv/bin/python', str(webui.ICON_PNG)),
+                 (False, True, '/Applications/Retro Pocket.app/Contents/MacOS/python3.12', None),
+                 (False, True, '/Users/someone/retro-pocket/.venv/bin/python', str(webui.ICON_PNG)))
+        for windows, mac, executable, expected in cases:
+            with self.subTest(executable=executable), patch.object(webui.compat, 'WINDOWS', windows), \
+                    patch.object(webui.compat, 'MACOS', mac), patch.object(webui.sys, 'executable', executable):
+                self.assertEqual(webui.window_icon(), expected)
+
 
 class CatalogueDetailsTest(unittest.TestCase):
     """The game page's facts: every game you can play here names its developer and genre."""
@@ -553,6 +565,52 @@ class EventsTest(BackendCase):
             self.assertEqual((event['kind'], event['title']), (kind, title))
         self.assertEqual(event['action'], {'label': 'Show log', 'open': 'update-log'})
         self.assertIn('still v1.0.0', event['message'])
+
+    def test_the_page_has_a_while_to_report_in(self):
+        class Window:
+            def __init__(self, shown):
+                self.events = type('Events', (), {'shown': threading.Event()})()
+                if shown:
+                    self.events.shown.set()
+        ended = []
+        self.enterContext(patch('webui.end_gui', ended.append))
+        self.enterContext(patch('webui.READY_TIMEOUT', 0.05))
+
+        # It reports in: the window stays (the start-up check closes it)
+        for check, closed in ((False, []), (True, ['closed'])):
+            backend, calls = self.make_backend(), []
+            backend.close_window = lambda: calls.append('closed')
+            backend.ready.set()
+            webui.watch_start(backend, Window(True), 'gtk', check)
+            self.assertEqual((calls, backend.timed_out), (closed, False))
+
+        # It doesn't: its window closes, and the classic window opens
+        backend, calls = self.make_backend(), []
+        backend.close_window = lambda: calls.append('closed')
+        webui.watch_start(backend, Window(True), 'gtk')
+        self.assertEqual((calls, backend.timed_out, ended), (['closed'], True, []))
+
+        # Its window never appeared (nothing to close): the web view's loop is ended instead
+        backend, calls = self.make_backend(), []
+        backend.close_window = lambda: calls.append('closed')
+        webui.watch_start(backend, Window(False), 'gtk')
+        self.assertEqual((calls, backend.timed_out, ended), ([], True, ['gtk']))
+        self.assertTrue(backend.quit.is_set())
+
+        # The window was closed meanwhile: nothing to do
+        backend = self.make_backend()
+        backend.quit.set()
+        webui.watch_start(backend, Window(True), 'gtk')
+        self.assertFalse(backend.timed_out)
+
+    def test_pywebview_s_bridge_threads_don_t_hold_the_program_up(self):
+        import webview.util
+        self.addCleanup(setattr, webview.util, 'Thread', webview.util.Thread)
+        webui.quiet_bridge_threads()
+        webui.quiet_bridge_threads()  # Once is enough; a second call changes nothing
+        self.assertIs(webview.util.Thread, webui._BridgeThread)
+        self.assertTrue(webview.util.Thread(target=lambda: None).daemon)
+        self.assertFalse(webview.util.Thread(target=lambda: None, daemon=False).daemon)
 
     def test_closing_the_window_from_the_app(self):
         # On a Mac the event loop is woken after the close, or the program stays running with no window

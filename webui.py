@@ -46,6 +46,7 @@ from session import EmulatorSession, exit_message  # noqa: E402
 UI_DIR = compat.APP_DIR / 'frontend' / 'ui' / 'catalog'
 SERVED = ('css/', 'js/', 'fonts/', 'img/')  # What the server hands out besides index.html
 ICON = UI_DIR / 'img' / 'retro-pocket.ico'
+ICON_PNG = UI_DIR / 'img' / 'retro-pocket.png'
 TOKEN_HEADER = 'X-Retro-Pocket'
 STATE_FILE = 'library-state.json'
 BOOT_MARK = '<script id="rp-boot" type="application/json">{}</script>'
@@ -1244,11 +1245,78 @@ def load_webview():
             logging.getLogger('pywebview').setLevel(logging.ERROR)
         gui = 'gtk' if linux else None
         lib = initialize(gui)  # Picks the platform's web view; webview.start() reuses it
+        quiet_bridge_threads()
     except Exception as exc:
         raise Unavailable(f'no web view ({exc})') from exc
     if getattr(lib, 'renderer', None) not in ('edgechromium', 'wkwebview', 'gtkwebkit2', 'qtwebengine'):
         raise Unavailable(f"the web view ({getattr(lib, 'renderer', 'unknown')}) can't show the page")
     return webview, gui
+
+
+class _BridgeThread(threading.Thread):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('daemon', True)
+        super().__init__(*args, **kwargs)
+
+
+def quiet_bridge_threads():
+    """pywebview sets up its JavaScript bridge (which the page doesn't use) from a thread that waits for the
+    web view's answer with no time limit. If the window closes first (on a Mac: right after the page
+    reported in), the answer never comes and that thread kept the program from ending. Its threads are
+    now daemons, which don't hold the program up."""
+    import webview.util
+    if webview.util.Thread is threading.Thread:
+        webview.util.Thread = _BridgeThread
+
+
+def window_icon():
+    """The icon file for pywebview: the .ico on Windows, a PNG on Linux (GTK can't read the .ico's
+    compressed images, and the window it can't make never appears). None in the Mac app, whose bundle
+    has its own; from source on a Mac, the PNG."""
+    if compat.WINDOWS:
+        path = ICON
+    elif compat.MACOS and compat.bundle_of(sys.executable) is not None:
+        return None
+    else:
+        path = ICON_PNG
+    return str(path) if path.is_file() else None
+
+
+def end_gui(gui):
+    """End the web view's event loop when its window never appeared, so there is no window to close."""
+    if gui == 'gtk':
+        from gi.repository import GLib
+        from webview.platforms import gtk as gtk_platform
+        app = getattr(gtk_platform, '_app', None)
+        if app is not None:
+            GLib.idle_add(app.quit)
+    elif compat.MACOS:
+        import AppKit
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(AppKit.NSApplication.sharedApplication().stop_, None)
+        wake_mac_app()
+
+
+def watch_start(backend, window, gui, check=False):
+    """The page reports in within READY_TIMEOUT; if not, its window goes and the classic window opens."""
+    if backend.ready.wait(READY_TIMEOUT):
+        if check:
+            print('UI check: the page reported in; closing the window', file=sys.stderr)
+            backend.close_window()
+        return
+    if backend.quit.is_set():
+        return
+    backend.timed_out = True
+    print(f"The library page didn't start within {READY_TIMEOUT} seconds", file=sys.stderr)
+    if window.events.shown.is_set():
+        backend.close_window()
+        return
+    print('Its window never appeared', file=sys.stderr)
+    backend.quit.set()
+    try:
+        end_gui(gui)
+    except Exception:
+        traceback.print_exc()
 
 
 def wake_mac_app():
@@ -1297,20 +1365,10 @@ def run(library, core_path=None, *, show_all=False, download_covers=True, check_
             'Retro Pocket', server.url, width=width, height=height, min_size=(800, 600), hidden=check,
             background_color='#111215' if dark else '#F2F3F5', text_select=False)
         backend.window = window
-
-        def watch():
-            if backend.ready.wait(READY_TIMEOUT):
-                if check:
-                    print('UI check: the page reported in; closing the window', file=sys.stderr)
-                    backend.close_window()
-                return
-            if not backend.quit.is_set():
-                backend.timed_out = True
-                print(f"The library page didn't start within {READY_TIMEOUT} seconds", file=sys.stderr)
-                backend.close_window()
-        threading.Thread(target=watch, name='page-watch', daemon=True).start()
+        threading.Thread(target=watch_start, args=(backend, window, gui, check), name='page-watch',
+                         daemon=True).start()
         try:
-            webview.start(gui=gui, private_mode=True, icon=str(ICON) if ICON.is_file() else None)
+            webview.start(gui=gui, private_mode=True, icon=window_icon())
         except Exception as exc:
             if backend.ready.is_set():
                 raise
