@@ -292,7 +292,7 @@ jobs:
           {
             echo "Retro Pocket's own builds of Azahar 2127.0.1, for its online rooms. Retro Pocket installs them by itself: there's nothing here to download by hand."
             echo
-            echo "Each is Azahar 2127.0.1 built from its official source ([2127.0.1](https://github.com/azahar-emu/azahar/tree/$AZAHAR_TAG)) with one change, [tools/patches/azahar-2127.0.1.patch]($SOURCE/tools/patches/azahar-2127.0.1.patch): started by Retro Pocket for an online room, it hosts or joins the room by itself. Started any other way, it works as Azahar 2127.0.1 does. How they were built: [.github/workflows/azahar.yml]($SOURCE/.github/workflows/azahar.yml), [this run]($RUN)."
+            echo "Each is Azahar 2127.0.1 built from its official source ([2127.0.1](https://github.com/azahar-emu/azahar/tree/$AZAHAR_TAG)) with two changes, [tools/patches/azahar-2127.0.1.patch]($SOURCE/tools/patches/azahar-2127.0.1.patch): started by Retro Pocket for an online room, it hosts or joins the room by itself; and on a Mac, started by Retro Pocket, it doesn't stop at a warning that another program started it. Started any other way, it works as Azahar 2127.0.1 does. How they were built: [.github/workflows/azahar.yml]($SOURCE/.github/workflows/azahar.yml), [this run]($RUN)."
             echo
             echo "Azahar is free software under the GNU General Public License, version 2 or later. Each package holds the license text Azahar comes with (LICENSE.txt) and RETRO-POCKET-BUILD.txt, which says what it is."
             echo
