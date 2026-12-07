@@ -22,6 +22,16 @@ with open(Path(args[2]) / 'probe', 'a') as probe:
     probe.write('ran')
 '''
 
+# Dolphin for a NetPlay room: --user DIR only (its main window); records what the room told it in DIR.
+NETPLAY_REPORTER = r'''
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert len(args) == 2 and args[0] == '--user', args
+(Path(args[1]) / 'netplay.json').write_text(json.dumps([os.environ.get(name) for name in (
+    'RETRO_POCKET_NETPLAY', 'RETRO_POCKET_NETPLAY_GAME', 'RETRO_POCKET_NETPLAY_PLAYERS')]))
+'''
+
 
 class DolphinLaunchTests(unittest.TestCase):
     @unittest.skipUnless(LINUX, 'the native X11 frontend is Linux only')
@@ -95,6 +105,29 @@ class DolphinLaunchTests(unittest.TestCase):
         self.assertEqual(patches.read_text(), '[OnFrame]\n$Mine\n')
         with self.assertRaisesRegex(ValueError, 'Nintendo WFC'):
             launch(self.rom, 'one', self.saves, online=room)
+
+    def test_a_room_tells_dolphin_to_host_or_join_by_itself(self):
+        """Retro Pocket's build of Dolphin reads these (tools/patches/dolphin-2609b.patch): the host hosts
+        the game Retro Pocket staged and starts it once the room's players are in; a guest joins."""
+        import json
+        import dolphin_backend
+        exe = support.program(self.root / 'Dolphin reporter', NETPLAY_REPORTER)
+        game = str(self.rom.resolve())
+        rooms = (({'mode': 'dolphin', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', game, '3']),
+                 ({'mode': 'dolphin', 'name': 'Bo', 'players': 3, 'slot': 2, 'tunnel_port': 50123},
+                  ['join', game, '3']))
+        with patch.dict(os.environ, {'RETRO_POCKET_DOLPHIN': str(exe), 'RETRO_POCKET_NETPLAY': 'host'}):
+            for room, expected in rooms:
+                with self.subTest(room=room):
+                    child = dolphin_backend.launch(self.rom, 'gcn-test', self.saves, online=room)
+                    self.assertEqual(child.wait(timeout=10), 0)
+                    seen = json.loads((self.saves / 'gcn-test' / 'netplay.json').read_text())
+                    self.assertEqual(seen, expected)
+        # Played alone, or a Nintendo WFC room (the game goes online itself): never passed on from
+        # Retro Pocket's own environment
+        inherited = {'PATH': 'x', 'RETRO_POCKET_NETPLAY': 'host', 'RETRO_POCKET_NETPLAY_PLAYERS': '4'}
+        for room in (None, {'mode': 'wfc', 'slot': 0}):
+            self.assertEqual(dolphin_backend._environment(inherited, room, self.rom), {'PATH': 'x'})
 
     def test_user_directory_persists_per_title_and_is_isolated(self):
         from dolphin_backend import launch

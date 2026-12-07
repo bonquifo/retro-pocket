@@ -101,6 +101,27 @@ def settings(online=None, game_folder=None) -> dict:
     return values
 
 
+_NETPLAY_VARIABLES = ('RETRO_POCKET_NETPLAY', 'RETRO_POCKET_NETPLAY_GAME', 'RETRO_POCKET_NETPLAY_PLAYERS')
+
+
+def netplay_environment(online, rom: Path) -> dict:
+    """What tells Retro Pocket's build of Dolphin (tools/patches/dolphin-2609b.patch) to host or join
+    the room's NetPlay session by itself, with ``rom`` from its game list; the host's starts the game
+    once the room's players are all in. Dolphin's official builds ignore it."""
+    if not online or online.get('mode') != 'dolphin':
+        return {}
+    return {'RETRO_POCKET_NETPLAY': 'host' if int(online.get('slot', 0)) == 0 else 'join',
+            'RETRO_POCKET_NETPLAY_GAME': str(rom),
+            'RETRO_POCKET_NETPLAY_PLAYERS': str(max(2, int(online.get('players', 2))))}
+
+
+def _environment(base, online, rom: Path) -> dict:
+    """``base`` (an environment) for this launch: a NetPlay session only when the room asks for one."""
+    env = {key: value for key, value in base.items() if key not in _NETPLAY_VARIABLES}
+    env.update(netplay_environment(online, rom))
+    return env
+
+
 def _find_executable() -> Path:
     override = os.environ.get('RETRO_POCKET_DOLPHIN')
     if override is not None:
@@ -141,9 +162,10 @@ def wfc_patches(directory: Path, game_id: str, on: bool) -> None:
 def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.Popen:
     """Start Dolphin; the caller owns the process and the staged image lifetime.
 
-    Online, Dolphin opens its main window instead of the game: the players
-    start a NetPlay session there (the lobby says how), with its address,
-    port and nickname already filled in.
+    Online, Dolphin opens its main window instead of the game, with NetPlay's
+    address, port and nickname already filled in. Retro Pocket's own build
+    hosts or joins the session there by itself; with Dolphin's official
+    builds, the players start it (the lobby says how).
     """
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', game_id):
         raise ValueError('Invalid Dolphin game ID')
@@ -173,6 +195,8 @@ def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.P
         online = None  # The game itself goes online: no NetPlay
     compat.update_ini(directory / 'Config' / 'Dolphin.ini', settings(online, rom.parent))
     if online:  # NetPlay needs Dolphin's main window
-        return compat.popen([_find_executable(), '--user', str(directory)])
+        return compat.popen([_find_executable(), '--user', str(directory)],
+                            env=_environment(os.environ, online, rom))
     frontend = '--platform=x11' if x11 else '--batch'
-    return compat.popen([executable, frontend, '--user', str(directory), '--exec', str(rom)])
+    return compat.popen([executable, frontend, '--user', str(directory), '--exec', str(rom)],
+                        env=_environment(os.environ, None, rom))

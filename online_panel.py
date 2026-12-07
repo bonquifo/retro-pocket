@@ -78,6 +78,8 @@ OUR_GUIDES = {
                 "melonDS connects to {host}'s game by itself. Then use the wireless mode in the game."),
     'azahar': ('Azahar opens the room by itself. Then use the wireless play in the game.',
                "Azahar joins {host}'s room by itself. Then use the wireless play in the game."),
+    'dolphin': ('Dolphin opens NetPlay by itself, and the game starts once everyone is in.',
+                "Dolphin joins {host}'s NetPlay by itself, and the game starts once everyone is in."),
 }
 OUR_MANY_GUIDES = {
     'melonds': ('melonDS connects everyone by itself. In the game, you host the wireless play and everyone '
@@ -85,7 +87,7 @@ OUR_MANY_GUIDES = {
                 "melonDS connects to {host}'s game by itself. In the game, join {host}'s wireless play."),
 }
 # The module whose _find_executable() finds the room's emulator
-_EMULATOR_MODULES = {'melonds': 'ds', 'azahar': 'azahar_backend'}
+_EMULATOR_MODULES = {'melonds': 'ds', 'azahar': 'azahar_backend', 'dolphin': 'dolphin_backend'}
 
 
 def joins_by_itself(mode):

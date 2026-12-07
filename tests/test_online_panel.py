@@ -224,6 +224,17 @@ class TestJoining(unittest.TestCase):
                 self.assertEqual(online_panel.guide('azahar', False, 3), online_panel.OUR_GUIDES['azahar'][0])
                 self.assertEqual(online_panel.guide('azahar', True, 3, 'Ana'),
                                  "Azahar joins Ana's room by itself. Then use the wireless play in the game.")
+            dolphin = Path(folder) / 'dolphin' / 'Dolphin.exe'  # Dolphin's: the same
+            dolphin.parent.mkdir()
+            dolphin.write_bytes(b'MZ')
+            with mock.patch('dolphin_backend._find_executable', return_value=dolphin):
+                self.assertFalse(online_panel.joins_by_itself('dolphin'))
+                self.assertIn('Tools > Start NetPlay', online_panel.guide('dolphin', False, 2))
+                (dolphin.parent / online_panel.compat.OUR_BUILD).write_text('ours', encoding='utf-8')
+                self.assertTrue(online_panel.joins_by_itself('dolphin'))
+                self.assertEqual(online_panel.guide('dolphin', False, 4), online_panel.OUR_GUIDES['dolphin'][0])
+                self.assertEqual(online_panel.guide('dolphin', True, 4, 'Ana'),
+                                 "Dolphin joins Ana's NetPlay by itself, and the game starts once everyone is in.")
             app = Path(folder) / 'mac' / 'melonDS.app' / 'Contents' / 'MacOS' / 'melonDS'
             app.parent.mkdir(parents=True)
             app.write_bytes(b'')
