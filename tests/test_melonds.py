@@ -126,6 +126,26 @@ class MelonDSLaunchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Nintendo WFC'):
             melonds_backend.start(program, self.rom, self.saves, online=room)
 
+    def test_a_room_tells_melonds_to_host_or_join_by_itself(self):
+        """Retro Pocket's build of melonDS reads RETRO_POCKET_LAN (tools/patches/melonds-1.1.patch)."""
+        program = support.program(self.root / 'melonDS', REPORT.replace(
+            "'portable':", "'lan': [os.environ.get('RETRO_POCKET_LAN'), os.environ.get('RETRO_POCKET_LAN_HOST')], "
+                           "'portable':"))
+        rooms = (({'mode': 'melonds', 'name': 'Ana', 'players': 4, 'slot': 0}, ['host', None]),
+                 ({'mode': 'melonds', 'name': 'Bo', 'players': 4, 'slot': 2, 'connect_address': '127.0.0.1'},
+                  ['join', '127.0.0.1']),
+                 (None, [None, None]),                                       # Played alone
+                 ({'mode': 'wfc', 'name': 'Ana', 'players': 2, 'slot': 0}, [None, None]))  # Online in the game
+        with patch.dict(os.environ, {'RETRO_POCKET_LAN': 'host'}):  # Never passed on from Retro Pocket's own
+            for room, expected in rooms:
+                with self.subTest(room=room):
+                    if room and room['mode'] == 'wfc':
+                        self.rom.write_bytes(bytes(12) + b'AMCE' + bytes(16))  # Mario Kart DS (USA)
+                    process = melonds_backend.start(program, self.rom, self.saves, **({'online': room} if room else {}))
+                    self.assertEqual(process.wait(timeout=10), 0)
+                    seen = json.loads((self.saves / 'melonds' / 'report.json').read_text())
+                    self.assertEqual(seen['lan'], expected)
+
     def test_refuses_a_linked_profile_folder(self):
         outside = self.root / 'outside'
         outside.mkdir()

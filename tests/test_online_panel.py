@@ -177,7 +177,8 @@ class TestJoining(unittest.TestCase):
         self.panel.mode = 'melonds'
         self.panel.app.wrapped.return_value = 130  # Where the next line goes
         self.panel.guest = mock.Mock(state={'host': 'Ana', 'game': 'Test Kart', 'members': []}, member=1, error='')
-        self.panel.draw_joined(100)
+        with mock.patch.object(online_panel, 'joins_by_itself', return_value=False):  # melonDS's own build
+            self.panel.draw_joined(100)
         guide = self.panel.app.wrapped.call_args_list[-1].args[0]
         self.assertIn("pick Ana's game", guide)
         self.assertIn(b"Ana's game", lobby.melonds_announcement('Ana', 1))
@@ -185,11 +186,39 @@ class TestJoining(unittest.TestCase):
 
     def test_in_a_ds_room_for_more_than_two_everyone_joins_the_hosts_wireless_play(self):
         """Only the room's host reaches every other player, so the game's own wireless play has to be theirs."""
-        self.assertIn('you host the wireless play', online_panel.guide('melonds', False, 4))
-        self.assertIn("join Ana's wireless play", online_panel.guide('melonds', True, 4, 'Ana'))
-        self.assertNotIn('wireless play', online_panel.guide('melonds', True, 2, 'Ana'))
-        self.assertEqual(online_panel.guide('dolphin', True, 4), online_panel.GUIDES['dolphin'][1])
+        for ours in (False, True):
+            with self.subTest(ours=ours):
+                self.assertIn('you host the wireless play', online_panel.guide('melonds', False, 4, ours=ours))
+                self.assertIn("join Ana's wireless play", online_panel.guide('melonds', True, 4, 'Ana', ours=ours))
+                self.assertNotIn('wireless play', online_panel.guide('melonds', True, 2, 'Ana', ours=ours))
+        self.assertEqual(online_panel.guide('dolphin', True, 4, ours=False), online_panel.GUIDES['dolphin'][1])
         self.assertEqual(online_panel.guide('lockstep', True, 4), '')
+
+    def test_our_melonds_needs_no_multiplayer_menu(self):
+        """Retro Pocket's build of melonDS hosts or joins by itself: the guide only asks for the game's part."""
+        for guest, players in ((False, 2), (True, 2), (False, 4), (True, 4)):
+            with self.subTest(guest=guest, players=players):
+                ours = online_panel.guide('melonds', guest, players, 'Ana', ours=True)
+                self.assertIn('by itself', ours)
+                self.assertNotIn('Multiplayer >', ours)
+                self.assertIn('Multiplayer >', online_panel.guide('melonds', guest, players, 'Ana', ours=False))
+        with tempfile.TemporaryDirectory() as folder:  # Ours: its package says so beside the program
+            program = Path(folder) / 'melonDS.exe'
+            program.write_bytes(b'MZ')
+            with mock.patch('ds._find_executable', return_value=program):
+                self.assertFalse(online_panel.joins_by_itself('melonds'))
+                (Path(folder) / online_panel.compat.OUR_BUILD).write_text('ours', encoding='utf-8')
+                self.assertTrue(online_panel.joins_by_itself('melonds'))
+                self.assertIn('by itself', online_panel.guide('melonds', True, 2, 'Ana'))
+                self.assertFalse(online_panel.joins_by_itself('dolphin'))
+            with mock.patch('ds._find_executable', side_effect=FileNotFoundError('no melonDS')):
+                self.assertFalse(online_panel.joins_by_itself('melonds'))
+            app = Path(folder) / 'mac' / 'melonDS.app' / 'Contents' / 'MacOS' / 'melonDS'
+            app.parent.mkdir(parents=True)
+            app.write_bytes(b'')
+            self.assertFalse(online_panel.compat.our_build(app))
+            (Path(folder) / 'mac' / online_panel.compat.OUR_BUILD).write_text('ours', encoding='utf-8')
+            self.assertTrue(online_panel.compat.our_build(app))
 
 
 if __name__ == '__main__':

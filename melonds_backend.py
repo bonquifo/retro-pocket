@@ -82,6 +82,24 @@ def online_settings(online) -> dict:
                     'HostNumPlayers': str(max(2, min(16, int(online.get('players', 2)))))}}
 
 
+def lan_environment(online) -> dict:
+    """What tells Retro Pocket's build of melonDS (tools/patches/melonds-1.1.patch) to host or join the
+    room's local wireless play by itself, instead of the player using its Multiplayer menu: the host
+    hosts, a guest joins through its connection to the room. melonDS's own builds ignore it."""
+    if not online or online.get('mode') != 'melonds':
+        return {}
+    if int(online.get('slot', 0)) == 0:
+        return {'RETRO_POCKET_LAN': 'host'}
+    return {'RETRO_POCKET_LAN': 'join', 'RETRO_POCKET_LAN_HOST': str(online.get('connect_address') or '127.0.0.1')}
+
+
+def _environment(base, online):
+    """``base`` (an environment) for this launch: wireless play only when the room asks for it."""
+    env = {key: value for key, value in base.items() if not key.startswith('RETRO_POCKET_LAN')}
+    env.update(lan_environment(online))
+    return env
+
+
 def wfc_cheats(staged: Path, online) -> dict:
     """In a Nintendo WFC room, write the cheat that points the game at Retro Pocket where melonDS
     reads it (beside the ROM); otherwise remove ours. Returns the melonDS.toml values to set."""
@@ -135,10 +153,11 @@ def start(executable: Path, staged: Path, directory: Path, online=None) -> subpr
         # Linux: an AppImage (or a distribution's melonDS) can't have a folder beside its
         # program, so melonDS's settings folder ($XDG_CONFIG_HOME/melonDS) is the game's own.
         _write_settings(profile / 'melonDS', online, cheats)
-        env = compat.appimage_env() if executable.suffix == '.AppImage' else dict(os.environ)
+        env = _environment(compat.appimage_env() if executable.suffix == '.AppImage' else os.environ, online)
         env['XDG_CONFIG_HOME'] = str(profile)
         return compat.popen([executable, str(staged)], cwd=profile, env=env)
     files, program = _program_files(executable)
     compat.private_install(files, profile)
     _write_settings(portable, online, cheats)
-    return compat.popen([profile / program, str(staged)], cwd=profile)  # program_copy()
+    return compat.popen([profile / program, str(staged)], cwd=profile,
+                        env=_environment(os.environ, online))  # program_copy()

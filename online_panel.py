@@ -72,8 +72,38 @@ MANY_GUIDES = {
 }
 
 
-def guide(mode, guest, players=2, host='the host'):
-    """What to do once an emulator that connects by itself opens, for the host or a guest; '' if nothing."""
+# Retro Pocket's own build of the emulator (tools/patches) hosts or joins by itself: what's left is the game's.
+OUR_GUIDES = {
+    'melonds': ('melonDS connects the room by itself. Then use the wireless mode in the game.',
+                "melonDS connects to {host}'s game by itself. Then use the wireless mode in the game."),
+}
+OUR_MANY_GUIDES = {
+    'melonds': ('melonDS connects everyone by itself. In the game, you host the wireless play and everyone '
+                'joins you.',
+                "melonDS connects to {host}'s game by itself. In the game, join {host}'s wireless play."),
+}
+_EMULATOR_MODULES = {'melonds': 'ds'}  # The module whose _find_executable() finds the room's emulator
+
+
+def joins_by_itself(mode):
+    """Whether this computer's emulator for ``mode`` is Retro Pocket's own build, which connects by itself."""
+    module = _EMULATOR_MODULES.get(mode)
+    if module is None:
+        return False
+    try:
+        import importlib
+        return compat.our_build(importlib.import_module(module)._find_executable())
+    except (OSError, ImportError):
+        return False
+
+
+def guide(mode, guest, players=2, host='the host', ours=None):
+    """What to do once an emulator that connects by itself opens, for the host or a guest; '' if nothing.
+    ``ours``: whether the emulator is our build (joins_by_itself) when known."""
+    if joins_by_itself(mode) if ours is None else ours:
+        guides = OUR_MANY_GUIDES if players > 2 and mode in OUR_MANY_GUIDES else OUR_GUIDES
+        if mode in guides:
+            return guides[mode][1 if guest else 0].replace('{host}', host)
     guides = MANY_GUIDES if players > 2 and mode in MANY_GUIDES else GUIDES
     return guides[mode][1 if guest else 0].replace('{host}', host) if mode in guides else ''
 
