@@ -36,11 +36,19 @@ def free_udp_port(exclude=()):
             return port
 
 
-def emulator_socket(test, port):
-    """Like the emulators' ENet host: every address, no socket options."""
+def emulator_socket(test, port, tries=1):
+    """Like the emulators' ENet host: every address, no socket options. ``tries``: binds to attempt,
+    20 ms apart (a macOS guard checking for the emulator holds the port for an instant each time)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     test.addCleanup(sock.close)
-    sock.bind(('0.0.0.0', port))
+    for left in range(tries - 1, -1, -1):
+        try:
+            sock.bind(('0.0.0.0', port))
+            break
+        except OSError:
+            if not left:
+                raise
+            time.sleep(0.02)
     sock.settimeout(0.5)
     return sock
 
@@ -102,14 +110,14 @@ class TestMacGuards(GuardTest):
         guard.start()
         self.addCleanup(guard.close)
         self.assertEqual(guard.state(), 'waiting')
-        emulator = emulator_socket(self, port)
+        emulator = emulator_socket(self, port, tries=50)
         self.assertTrue(wait_for(lambda: guard.guarded() == {port}))
         self.assertEqual(guard.state(), 'guarded')
         self.assertTrue(reaches(emulator, '127.0.0.1', port))
         self.assertFalse(reaches(emulator, self.address, port))
         emulator.close()  # The emulator stops playing over the network...
         self.assertTrue(wait_for(lambda: guard.guarded() == set()))
-        again = emulator_socket(self, port)  # ...and can start again
+        again = emulator_socket(self, port, tries=50)  # ...and can start again
         self.assertTrue(wait_for(lambda: guard.guarded() == {port}))
         self.assertFalse(reaches(again, self.address, port))
 
