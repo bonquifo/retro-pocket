@@ -74,8 +74,9 @@ OUR_BUILD = 'RETRO-POCKET-BUILD.txt'  # In Retro Pocket's own builds of an emula
 
 
 def our_build(executable) -> bool:
-    """Whether ``executable`` is Retro Pocket's own build of its emulator (.github/workflows/emulators.yml),
-    which hosts or joins an online room by itself: its package has OUR_BUILD beside the program or app."""
+    """Whether ``executable`` is Retro Pocket's own build of its emulator (built in .github/workflows,
+    such as melonds.yml), which hosts or joins an online room by itself: its package has OUR_BUILD
+    beside the program or app."""
     executable = Path(executable)
     return ((bundle_of(executable) or executable).parent / OUR_BUILD).is_file()
 

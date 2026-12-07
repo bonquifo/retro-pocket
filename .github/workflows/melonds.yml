@@ -1,19 +1,23 @@
-name: Emulator builds
+name: melonDS build
 
-# Retro Pocket's own builds of the emulators its online rooms start: each project's official source at
-# a pinned commit, plus Retro Pocket's patch from tools/patches, built the way the project builds its
-# own releases. The patches let a room's players skip the emulators' multiplayer menus: Retro Pocket
-# tells the emulator to host or join (README: "Our builds of the emulators"). Each build says
-# "Retro Pocket" in its version. The packages are checked and hashed here; tools/install_emulators.py
-# pins what Retro Pocket installs.
+# Retro Pocket's own build of melonDS, which its DS rooms start: melonDS's official source at a pinned
+# commit plus Retro Pocket's patch (tools/patches/melonds-1.1.patch), built the way melonDS builds its
+# own releases. The patch lets a room's players skip melonDS's Multiplayer menu: Retro Pocket tells it
+# to host or join (README: "Our builds of the emulators"). The build says "Retro Pocket" in its version.
+# The packages are checked and hashed here; tools/install_emulators.py pins what Retro Pocket installs.
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the builds as a prerelease with this tag, such as melonds-1.1-rp1 (empty: only build)'
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
-      - 'tools/patches/**'
-      - '.github/workflows/emulators.yml'
+      - 'tools/patches/melonds-*'
+      - '.github/workflows/melonds.yml'
 
 permissions:
   contents: read
@@ -26,6 +30,27 @@ env:
   MELONDS_GIT_HASH: b86390e4428bf38ce4c1ce0e9ca446d6d25955e8
   MELONDS_BUILD_PROVIDER: Retro Pocket (GitHub Actions)
   MELONDS_VERSION_SUFFIX: ' (Retro Pocket)'
+  # Beside the program in every package, with melonDS's LICENSE. Retro Pocket looks for this file
+  # (compat.OUR_BUILD) to know the emulator hosts or joins by itself.
+  NOTICE_NAME: RETRO-POCKET-BUILD.txt
+  NOTICE: |
+    melonDS 1.1, built by Retro Pocket
+
+    This is melonDS 1.1 built from its official source with one change: when
+    Retro Pocket starts it for an online room, it hosts or joins the room's
+    local wireless play by itself, so nobody needs its Multiplayer menu.
+    Started any other way, it works as melonDS 1.1 does.
+
+    melonDS's source:       https://github.com/melonDS-emu/melonDS/tree/@MELONDS_COMMIT@
+    Retro Pocket's change:  ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/tools/patches/melonds-1.1.patch
+    How it was built:       ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/melonds.yml
+    This build:             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version. The license's text is in LICENSE, beside this file.
+    melonDS comes with no warranty.
 
 jobs:
   melonds-linux:
@@ -43,6 +68,9 @@ jobs:
           sparse-checkout: tools/patches
       - name: Apply Retro Pocket's patch
         run: git apply --verbose "$MELONDS_PATCH"
+      - name: Write the build notice
+        shell: bash
+        run: printf '%s' "${NOTICE//@MELONDS_COMMIT@/$MELONDS_COMMIT}" > "$NOTICE_NAME"
       - name: Install dependencies
         run: |
           sudo apt update
@@ -74,7 +102,7 @@ jobs:
       - name: Package
         run: |
           ls -l ./*.AppImage
-          zip -9 melonDS-1.1-rp-appimage-x86_64.zip melonDS-x86_64.AppImage
+          zip -9 melonDS-1.1-rp-appimage-x86_64.zip melonDS-x86_64.AppImage "$NOTICE_NAME" LICENSE
           sha256sum melonDS-1.1-rp-appimage-x86_64.zip; stat -c '%s bytes' melonDS-1.1-rp-appimage-x86_64.zip
       - uses: actions/upload-artifact@v7
         with:
@@ -103,6 +131,9 @@ jobs:
       - name: Apply Retro Pocket's patch
         shell: bash
         run: git apply --verbose "$MELONDS_PATCH"
+      - name: Write the build notice
+        shell: bash
+        run: printf '%s' "${NOTICE//@MELONDS_COMMIT@/$MELONDS_COMMIT}" > "$NOTICE_NAME"
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
@@ -133,7 +164,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          Compress-Archive -Path build\release-mingw-x86_64\melonDS.exe -DestinationPath melonDS-1.1-rp-windows-x86_64.zip
+          Compress-Archive -Path build\release-mingw-x86_64\melonDS.exe, $env:NOTICE_NAME, LICENSE -DestinationPath melonDS-1.1-rp-windows-x86_64.zip
           Get-FileHash melonDS-1.1-rp-windows-x86_64.zip -Algorithm SHA256 | Format-List
           (Get-Item melonDS-1.1-rp-windows-x86_64.zip).Length
       - uses: actions/upload-artifact@v7
@@ -163,6 +194,9 @@ jobs:
           sparse-checkout: tools/patches
       - name: Apply Retro Pocket's patch
         run: git apply --verbose "$MELONDS_PATCH"
+      - name: Write the build notice
+        shell: bash
+        run: printf '%s' "${NOTICE//@MELONDS_COMMIT@/$MELONDS_COMMIT}" > "$NOTICE_NAME"
       - name: Install dependencies for package building
         run: brew install autoconf automake autoconf-archive libtool python-setuptools
       - name: Set up CMake
@@ -194,6 +228,8 @@ jobs:
         run: |
           cd build/release-mac-${{ matrix.arch }}
           zip -r -y ../../macOS-${{ matrix.arch }}.zip melonDS.app
+          cd ../..
+          zip macOS-${{ matrix.arch }}.zip "$NOTICE_NAME" LICENSE
       - uses: actions/upload-artifact@v7
         with:
           name: melonDS-macOS-${{ matrix.arch }}
@@ -218,10 +254,54 @@ jobs:
           cp melonDS melonDS.app/Contents/MacOS/melonDS
           codesign -s - --deep melonDS.app
           lipo -archs melonDS.app/Contents/MacOS/melonDS
-          zip -r -y melonDS-1.1-rp-macOS-universal.zip melonDS.app
+          cp "arm64/$NOTICE_NAME" arm64/LICENSE .
+          zip -r -y melonDS-1.1-rp-macOS-universal.zip melonDS.app "$NOTICE_NAME" LICENSE
           shasum -a 256 melonDS-1.1-rp-macOS-universal.zip; stat -f '%z bytes' melonDS-1.1-rp-macOS-universal.zip
       - uses: actions/upload-artifact@v7
         with:
           name: melonDS-1.1-rp-macOS-universal
           path: melonDS-1.1-rp-macOS-universal.zip
           compression-level: 0
+
+  publish:
+    name: Publish the builds
+    # Only when asked for by hand. A prerelease: Retro Pocket's update check and Patch Notes page skip
+    # those, and its own releases' v tags (build.yml) never collide with these.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
+    needs: [melonds-linux, melonds-windows, melonds-macos-universal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: melonDS-1.1-rp-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$TAG" in
+            v*|'') echo "::error::Tags starting with v are Retro Pocket's own releases"; exit 1 ;;
+          esac
+          ls -l melonDS-*.zip
+          test "$(ls melonDS-*.zip | wc -l)" = 3
+          sha256sum melonDS-*.zip | tee SHA256SUMS
+          {
+            echo "Retro Pocket's own builds of melonDS 1.1, for its online rooms. Retro Pocket installs them by itself: there's nothing here to download by hand."
+            echo
+            echo "Each is melonDS 1.1 built from its official source ([$MELONDS_COMMIT](https://github.com/melonDS-emu/melonDS/tree/$MELONDS_COMMIT)) with one change, [tools/patches/melonds-1.1.patch]($SOURCE/tools/patches/melonds-1.1.patch): started by Retro Pocket for an online room, it hosts or joins the room's local wireless play by itself. Started any other way, it works as melonDS 1.1 does. How they were built: [.github/workflows/melonds.yml]($SOURCE/.github/workflows/melonds.yml), [this run]($RUN)."
+            echo
+            echo "melonDS is free software under the GNU General Public License, version 3 or later. Each package holds the license's text (LICENSE) and RETRO-POCKET-BUILD.txt, which says what it is."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" melonDS-*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "melonDS 1.1 for Retro Pocket ($TAG)" --notes-file notes.md
+          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
