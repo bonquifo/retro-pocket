@@ -127,6 +127,15 @@ class ArchiveTest(unittest.TestCase):
                          cores | {'desmume', 'melonds', 'mupen64plus', 'azahar', 'dolphin', 'cemu'})
         self.assertEqual(set(install_emulators.PLATFORMS['linux-x86_64']), cores | {'melonds', 'azahar', 'cemu'})
 
+    def test_the_emulators_that_join_rooms_by_themselves_are_our_builds(self):
+        """README: "Our builds of the emulators". Linux uses the distribution's Dolphin."""
+        ours = f'{install_emulators.GITHUB}/bonquifo/retro-pocket/releases/download/'
+        for platform, packages in install_emulators.PLATFORMS.items():
+            for name in ('melonds', 'azahar') + (() if platform.startswith('linux') else ('dolphin',)):
+                with self.subTest(platform=platform, name=name):
+                    self.assertTrue(packages[name].url.startswith(ours), packages[name].url)
+                    self.assertIn("Retro Pocket's build", packages[name].what)
+
     def test_single_program_and_seven_zip_packages_unpack(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         program = tmp / 'download.file'

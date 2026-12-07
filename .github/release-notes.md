@@ -19,7 +19,7 @@ Each file was built from this release's commit on GitHub Actions and checked bef
 
 ## Included software
 
-The Windows and macOS builds include these programs, each under its own licence, unchanged from their official releases (except melonDS and, on Intel Macs, ParaLLEl N64, below). On Linux, `setup.sh` downloads the same libretro cores, melonDS, Azahar and Cemu.
+The Windows and macOS builds include these programs, each under its own licence, unchanged from their official releases (except melonDS, Azahar, Dolphin and, on Intel Macs, ParaLLEl N64, below). On Linux, `setup.sh` downloads the same libretro cores, melonDS, Azahar and Cemu.
 
 | Program | In | Licence | Source |
 | --- | --- | --- | --- |
@@ -33,8 +33,8 @@ The Windows and macOS builds include these programs, each under its own licence,
 | DeSmuME 0.9.13 | Windows | GPL 2.0 | [TASEmulators/desmume](https://github.com/TASEmulators/desmume) |
 | Mupen64Plus 2.6.0 | Windows | GPL 2.0 | [mupen64plus](https://github.com/mupen64plus) |
 | ares v148 | macOS | ISC | [ares-emulator/ares](https://github.com/ares-emulator/ares) |
-| Azahar 2127.0.1 | Windows, macOS | GPL 2.0 | [azahar-emu/azahar](https://github.com/azahar-emu/azahar) |
-| Dolphin 2609b | Windows, macOS | GPL 2.0 or later | [dolphin-emu/dolphin](https://github.com/dolphin-emu/dolphin) |
+| Azahar 2127.0.1 (Retro Pocket's build, below) | Windows, macOS | GPL 2.0 or later | [azahar-emu/azahar](https://github.com/azahar-emu/azahar) |
+| Dolphin 2609b (Retro Pocket's build, below) | Windows, macOS | GPL 2.0 or later | [dolphin-emu/dolphin](https://github.com/dolphin-emu/dolphin) |
 | Cemu 2.6 | Windows, macOS | MPL 2.0 | [cemu-project/Cemu](https://github.com/cemu-project/Cemu) |
 | CPython 3.12 (python-build-standalone) | Windows, macOS | PSF | [astral-sh/python-build-standalone](https://github.com/astral-sh/python-build-standalone) |
 | pygame-ce @PYGAME_VERSION@ | all | LGPL 2.1 | [pygame-community/pygame-ce](https://github.com/pygame-community/pygame-ce) |
@@ -45,4 +45,4 @@ The Windows and macOS builds include these programs, each under its own licence,
 | certifi | macOS | MPL 2.0 | [certifi/python-certifi](https://github.com/certifi/python-certifi) |
 | Anton, Schibsted Grotesk and Azeret Mono fonts | all | SIL Open Font License 1.1 | [Google Fonts](https://fonts.google.com) (licences beside the fonts) |
 
-Three changes. melonDS is Retro Pocket's own build of melonDS 1.1, from melonDS's source with one small change, [tools/patches/melonds-1.1.patch](https://github.com/bonquifo/retro-pocket/blob/melonds-1.1-rp1/tools/patches/melonds-1.1.patch): started by Retro Pocket for an online room, it hosts or joins the room's wireless play by itself. It's published as [melonds-1.1-rp1](https://github.com/bonquifo/retro-pocket/releases/tag/melonds-1.1-rp1), which says how it was built. Azahar's macOS release packs its Qt frameworks without their symbolic links, so the build puts the standard links back (the files themselves are unchanged). And the Intel Mac app's ParaLLEl N64 is built by this release's workflow from the source linked above, unmodified, with exact floating-point maths: the libretro buildbot's Intel Mac build plays Nintendo 64 games a little differently from every other computer's, which put online games out of step.
+Two changes. melonDS, Azahar and Dolphin are Retro Pocket's own builds of melonDS 1.1, Azahar 2127.0.1 and Dolphin 2609b, each from the emulator's official source with one small change ([melonDS's](https://github.com/bonquifo/retro-pocket/blob/melonds-1.1-rp1/tools/patches/melonds-1.1.patch), [Azahar's](https://github.com/bonquifo/retro-pocket/blob/azahar-2127.0.1-rp1/tools/patches/azahar-2127.0.1.patch), [Dolphin's](https://github.com/bonquifo/retro-pocket/blob/dolphin-2609b-rp1/tools/patches/dolphin-2609b.patch)): started by Retro Pocket for an online room, each hosts or joins the room's game by itself, and on a Mac Azahar also skips the warning it shows whenever another program starts it. They're published as [melonds-1.1-rp1](https://github.com/bonquifo/retro-pocket/releases/tag/melonds-1.1-rp1), [azahar-2127.0.1-rp1](https://github.com/bonquifo/retro-pocket/releases/tag/azahar-2127.0.1-rp1) and [dolphin-2609b-rp1](https://github.com/bonquifo/retro-pocket/releases/tag/dolphin-2609b-rp1), which say how they were built. And the Intel Mac app's ParaLLEl N64 is built by this release's workflow from the source linked above, unmodified, with exact floating-point maths: the libretro buildbot's Intel Mac build plays Nintendo 64 games a little differently from every other computer's, which put online games out of step.

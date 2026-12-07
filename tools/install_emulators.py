@@ -2,16 +2,16 @@
 """Install the emulators Retro Pocket uses into emulators/ beside app.py.
 
 Each archive is an official release, pinned by URL, size and SHA-256, and
-unpacked into its own folder; melonDS is Retro Pocket's own build of its
-1.1 release (README: "Our builds of the emulators"). The libretro cores (mGBA, Gambatte, gpSP,
+unpacked into its own folder; melonDS, Azahar and Dolphin are Retro Pocket's
+own builds of their releases (README: "Our builds of the emulators"). The libretro cores (mGBA, Gambatte, gpSP,
 Mesen, Snes9x, ParaLLEl N64) come from the libretro buildbot's current builds
 (they have no pinned releases), so each is checked to be a library for this
 computer and its SHA-256 is printed. Run it again to repair or update;
 installed packages whose archive digest is unchanged are skipped.
 
-Archives are zip files, 7-Zip files (Dolphin for Windows, unpacked with the
-system's tar), disk images (macOS, attached read-only with hdiutil) or single
-AppImage programs (Linux). On Linux, GameCube and Wii games use the
+Archives are zip files, 7-Zip files (unpacked with the system's tar), disk
+images (macOS, attached read-only with hdiutil) or single AppImage programs
+(Linux). On Linux, GameCube and Wii games use the
 distribution's or Flathub's Dolphin; see README.md.
 
 Only emulators are installed. ROMs, BIOS and firmware files and console keys
@@ -123,13 +123,15 @@ def _mgba(url, check, arch):  # Kept for --mgba-core and older callers
     return Package(CORES['mgba'], url, None, None, check, arch)
 
 
-_DOLPHIN = 'https://dl.dolphin-emu.org/releases/2609b'
+# Retro Pocket's own builds of Dolphin 2609b and Azahar 2127.0.1, which also join rooms by themselves
+# (dolphin.yml, azahar.yml), packaged the same way as melonDS below
+_DOLPHIN = f'{GITHUB}/bonquifo/retro-pocket/releases/download/dolphin-2609b-rp1'
 _CEMU = f'{GITHUB}/cemu-project/Cemu/releases/download/v2.6'
 # Retro Pocket's own build of melonDS 1.1, which hosts or joins a room by itself (README: "Our builds
 # of the emulators"; .github/workflows/melonds.yml): the same layout as melonDS's own packages, with
 # its licence and RETRO-POCKET-BUILD.txt beside the program
 _MELONDS = f'{GITHUB}/bonquifo/retro-pocket/releases/download/melonds-1.1-rp1'
-_AZAHAR = f'{GITHUB}/azahar-emu/azahar/releases/download/2127.0.1'
+_AZAHAR = f'{GITHUB}/bonquifo/retro-pocket/releases/download/azahar-2127.0.1-rp1'
 
 _WINDOWS = {
     **_cores('windows-x86_64'),
@@ -148,13 +150,13 @@ _WINDOWS = {
         '8292c68d6ffc3428d4181ac09b1368ef2adb2cc568325545aac78cb6c1e66e21', 2721037,
         'mupen64plus-ui-console.exe'),
     'azahar': Package(
-        'Azahar 2127.0.1 (Nintendo 3DS)', f'{_AZAHAR}/azahar-windows-msvc-2127.0.1.zip',
-        '0ea6107f54d0a16390bd520a3626b5bb89f1b07ab6d2e9c1d1e8d95e484c837e', 53741164,
+        "Azahar 2127.0.1, Retro Pocket's build (Nintendo 3DS)", f'{_AZAHAR}/azahar-windows-msvc-2127.0.1-rp.zip',
+        '58f4fbf4c66aadc66ab70fd9b2dd19fe571b6bb00476f49f1709b95085afe279', 55253993,
         'azahar.exe'),
     'dolphin': Package(
-        'Dolphin 2609b (GameCube, Wii)', f'{_DOLPHIN}/dolphin-2609b-x64.7z',
-        '926eb7594d885b4fba8fd9807058d90618efab4b3d75d1ef297022ba14925133', 20028240,
-        'Dolphin.exe', kind='7z'),
+        "Dolphin 2609b, Retro Pocket's build (GameCube, Wii)", f'{_DOLPHIN}/dolphin-2609b-rp-windows-x64.zip',
+        '74094db13970eb22e11a9c083fcf4c94eb53685d2827573d6b333cfe0ce62904', 25626241,
+        'Dolphin.exe'),
     'cemu': Package(
         'Cemu 2.6 (Wii U)', f'{_CEMU}/cemu-2.6-windows-x64.zip',
         'a6bcc2bc42a362d10213819948f3152fae7d47f70067f25939b51d3ddcfb0896', 26374093, 'Cemu.exe'),
@@ -174,21 +176,21 @@ _MACOS_SHARED = {
         '1ae232ab6de341210f171f51d84b311527eb1399060706589334a8a7de136bb0', 79914130,
         'ares.app/Contents/MacOS/ares'),
     'dolphin': Package(
-        'Dolphin 2609b (GameCube, Wii)', f'{_DOLPHIN}/dolphin-2609b-universal.dmg',
-        'd7a3464ae2b71106e9bce9f53dfdbf5a6a3df2637ee8f3f78234f77653eb0a64', 43433850,
-        'Dolphin.app/Contents/MacOS/Dolphin', kind='dmg'),
+        "Dolphin 2609b, Retro Pocket's build (GameCube, Wii)", f'{_DOLPHIN}/dolphin-2609b-rp-macos-universal.zip',
+        'f242ff4a4b4318bb500ffaf3d4600afecdddbafa0ddcd4361e95deffc4a4b2e7', 44546126,
+        'Dolphin.app/Contents/MacOS/Dolphin'),
     'cemu': Package(
         'Cemu 2.6 (Wii U; Intel, with Rosetta on Apple Silicon)', f'{_CEMU}/cemu-2.6-macos-12-x64.dmg',
         '698c4b298f94983e4d6c30e9687ba8ff05094dd3930837c5104cddc0b0a49e4e', 36588188,
         'Cemu.app/Contents/MacOS/Cemu', kind='dmg'),
 }
-_AZAHAR_MACOS = f'{_AZAHAR}/azahar-macos-{{}}-2127.0.1.zip'
+_AZAHAR_MACOS = f'{_AZAHAR}/azahar-macos-{{}}-2127.0.1-rp.zip'
 _MACOS_ARM64 = {
     **_cores('macos-arm64'),
     **_MACOS_SHARED,
     'azahar': Package(
-        'Azahar 2127.0.1 (Nintendo 3DS, macOS 13.4 or later)', _AZAHAR_MACOS.format('arm64'),
-        '20bc20f5c71e2c10c55876a23e46b77a05af7f93665cddd68eb4d2b8cdc97482', 114416989,
+        "Azahar 2127.0.1, Retro Pocket's build (Nintendo 3DS, macOS 13.4 or later)", _AZAHAR_MACOS.format('arm64'),
+        'f48322f220593dfe74aa90e5c93c640f05527b969ae2c8129232193bbb0a9791', 71944607,
         'Azahar.app/Contents/MacOS/azahar', 'arm64'),
 }
 _MACOS_X86_64 = {
@@ -196,8 +198,8 @@ _MACOS_X86_64 = {
     'parallel_n64': _parallel_n64_intel(),
     **_MACOS_SHARED,
     'azahar': Package(
-        'Azahar 2127.0.1 (Nintendo 3DS, macOS 13.4 or later)', _AZAHAR_MACOS.format('x86_64'),
-        'dfcffc38877f2e80807d28fb169d0ebc7024d4bbb7283e80affaac571973d208', 102011356,
+        "Azahar 2127.0.1, Retro Pocket's build (Nintendo 3DS, macOS 13.4 or later)", _AZAHAR_MACOS.format('x86_64'),
+        'b5bafc4002c478720af09173f42e6fde4a671796a3cd511e9fd59fb89c4338c0', 59537707,
         'Azahar.app/Contents/MacOS/azahar', 'x86_64'),
 }
 # Linux: the cores, and AppImages that run on any current distribution.
@@ -210,9 +212,9 @@ _LINUX = {
         '9995303c57ac149d78d956b3d9116ce89ce77f5684a71354e491d1b36404aca9', 34296307,
         'melonDS-x86_64.AppImage', 'x86_64'),
     'azahar': Package(
-        'Azahar 2127.0.1 (Nintendo 3DS)', f'{_AZAHAR}/azahar.AppImage',
-        '496501b49b6b90b474047bb70de218e704e3681e42884e015be40001efb99442', 135604728,
-        'azahar.AppImage', 'x86_64', kind='file'),
+        "Azahar 2127.0.1, Retro Pocket's build (Nintendo 3DS)", f'{_AZAHAR}/azahar-linux-appimage-2127.0.1-rp.zip',
+        'a59a3b9068bdbae6f2c0e36f223c8c409d3c37501b4006ae4abff80e84e2d6fb', 134762183,
+        'azahar.AppImage', 'x86_64'),
     'cemu': Package(
         'Cemu 2.6 (Wii U)', f'{_CEMU}/Cemu-2.6-x86_64.AppImage',
         '0c20c4aeb800bb13d9bab9474ef45a6f8fcde6402cad9b32ac2a1bbd03186313', 61423960,

@@ -12,7 +12,8 @@ pygame-ce and emulators, as playing a game would:
     and draws the launch screen, with the logo as its icon
   - macOS: iconutil unpacks the app icon that Info.plist names
   - the mGBA core loads and emulates a test cartridge, and saves
-  - each system's emulator is found and built for this CPU
+  - each system's emulator is found and built for this CPU; DS, 3DS and (on
+    Windows and macOS) GameCube/Wii use Retro Pocket's own builds
   - --network: box art downloads over HTTPS from each of its sources and matches
     its pinned digest
   - --run-emulators: the emulators start (from per-game copies, as Play makes
@@ -44,7 +45,7 @@ TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
 # Systems whose emulator must be Retro Pocket's own build, which joins online rooms by itself
 # (README: "Our builds of the emulators")
-OUR_BUILDS = {'ds'}
+OUR_BUILDS = {'ds', '3ds', 'gc'}
 
 
 def cpu():
@@ -81,7 +82,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--app-dir', type=Path, required=True, help="the build's folder holding app.py")
     parser.add_argument('--arch', choices=('x86_64', 'arm64'), required=True)
-    parser.add_argument('--optional', action='append', default=[], choices=('ds', 'n64', '3ds'),
+    parser.add_argument('--optional', action='append', default=[], choices=('ds', 'n64', '3ds', 'gc'),
                         help='a system whose emulator may be missing (Linux: Azahar is not packaged)')
     parser.add_argument('--network', action='store_true', help='also download one box art image')
     parser.add_argument('--run-emulators', action='store_true', help='also start each emulator')
@@ -251,7 +252,11 @@ def main(argv=None):
     checks.run('N64 online core', n64_online)
 
     programs = {}
-    for system, module in (('ds', 'ds'), ('n64', 'n64'), ('3ds', 'azahar_backend')):
+    import compat
+    systems = [('ds', 'ds'), ('n64', 'n64'), ('3ds', 'azahar_backend')]
+    if compat.WINDOWS or compat.MACOS:  # Linux uses the distribution's Dolphin, not ours
+        systems.append(('gc', 'dolphin_backend'))
+    for system, module in systems:
         def find(system=system, module=module):
             from install_emulators import architectures
             import compat
