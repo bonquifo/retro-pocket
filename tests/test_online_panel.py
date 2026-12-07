@@ -210,7 +210,9 @@ class TestJoining(unittest.TestCase):
                 (Path(folder) / online_panel.compat.OUR_BUILD).write_text('ours', encoding='utf-8')
                 self.assertTrue(online_panel.joins_by_itself('melonds'))
                 self.assertIn('by itself', online_panel.guide('melonds', True, 2, 'Ana'))
-                self.assertFalse(online_panel.joins_by_itself('dolphin'))
+                other = Path(folder) / 'other' / 'Dolphin.exe'  # Another emulator's package says nothing
+                with mock.patch('dolphin_backend._find_executable', return_value=other):
+                    self.assertFalse(online_panel.joins_by_itself('dolphin'))
             with mock.patch('ds._find_executable', side_effect=FileNotFoundError('no melonDS')):
                 self.assertFalse(online_panel.joins_by_itself('melonds'))
             azahar = Path(folder) / 'azahar' / 'azahar.exe'  # Azahar's: the same, beside its program
