@@ -1,0 +1,102 @@
+diff --git a/src/frontend/qt_sdl/LANDialog.cpp b/src/frontend/qt_sdl/LANDialog.cpp
+index 108cc24..52cee89 100644
+--- a/src/frontend/qt_sdl/LANDialog.cpp
++++ b/src/frontend/qt_sdl/LANDialog.cpp
+@@ -25,6 +25,10 @@
+ #include <QPushButton>
+ #include <QInputDialog>
+ #include <QMessageBox>
++#include <QTimer>
++
++#include <algorithm>
++#include <string>
+ 
+ #include "LANDialog.h"
+ #include "Config.h"
+@@ -436,3 +440,52 @@ void LANDialog::doUpdatePlayerList()
+         i++;
+     }
+ }
++
++
++// Retro Pocket (https://github.com/bonquifo/retro-pocket) starts melonDS for the players of an online
++// room with RETRO_POCKET_LAN=host or RETRO_POCKET_LAN=join, and with the player's name and the room's
++// size in melonDS.toml's LAN settings, as the Host and Join dialogs leave them. Its connection to the
++// room carries the wireless play: a guest joins the host at RETRO_POCKET_LAN_HOST (127.0.0.1 if unset).
++// The host's melonDS may still be starting when a guest's is ready, so a guest tries for a minute.
++static void retroPocketJoin(QWidget* parent, const std::string& player, const std::string& hostname, int tries)
++{
++    if (lan().StartClient(player.c_str(), hostname.c_str()))
++        return;
++    if (tries <= 1)
++    {
++        QMessageBox::warning(parent, "melonDS", "Couldn't reach the host's game. Close melonDS and start again from the room.");
++        setMPInterface(MPInterface_Local);
++        return;
++    }
++    QTimer::singleShot(1000, parent, [=]() { retroPocketJoin(parent, player, hostname, tries - 1); });
++}
++
++void retroPocketStartLAN(QWidget* parent)
++{
++    const QByteArray mode = qgetenv("RETRO_POCKET_LAN");
++    if (mode != "host" && mode != "join")
++        return;
++
++    auto cfg = Config::GetGlobalTable();
++    std::string player = cfg.GetString("LAN.PlayerName");
++    if (player.empty())
++        player = "Player";
++
++    setMPInterface(MPInterface_LAN);
++    if (mode == "host")
++    {
++        const int numplayers = std::clamp(cfg.GetInt("LAN.HostNumPlayers"), 2, 16);
++        if (!lan().StartHost(player.c_str(), numplayers))
++        {
++            QMessageBox::warning(parent, "melonDS", "Failed to start LAN game.");
++            setMPInterface(MPInterface_Local);
++        }
++        return;
++    }
++
++    std::string hostname = qgetenv("RETRO_POCKET_LAN_HOST").toStdString();
++    if (hostname.empty())
++        hostname = "127.0.0.1";
++    // StartClient waits up to 5 seconds for the host to answer: a minute is about ten tries.
++    QTimer::singleShot(0, parent, [=]() { retroPocketJoin(parent, player, hostname, 10); });
++}
+diff --git a/src/frontend/qt_sdl/LANDialog.h b/src/frontend/qt_sdl/LANDialog.h
+index ba0f646..5e84827 100644
+--- a/src/frontend/qt_sdl/LANDialog.h
++++ b/src/frontend/qt_sdl/LANDialog.h
+@@ -114,4 +114,8 @@ private:
+     int timerID;
+ };
+ 
++// Retro Pocket: host or join the local wireless play its online room asked for, without the
++// Multiplayer menu (RETRO_POCKET_LAN). Call once the game is loaded.
++void retroPocketStartLAN(QWidget* parent);
++
+ #endif // LANDIALOG_H
+diff --git a/src/frontend/qt_sdl/main.cpp b/src/frontend/qt_sdl/main.cpp
+index f5bb3c9..4bb6c25 100644
+--- a/src/frontend/qt_sdl/main.cpp
++++ b/src/frontend/qt_sdl/main.cpp
+@@ -61,6 +61,7 @@
+ #include "Net.h"
+ 
+ #include "CLI.h"
++#include "LANDialog.h"
+ 
+ #include "Net_PCap.h"
+ #include "Net_Slirp.h"
+@@ -384,6 +385,8 @@ int main(int argc, char** argv)
+ 
+         if (options->fullscreen)
+             win->toggleFullscreen();
++
++        retroPocketStartLAN(win);
+     }
+ 
+     int ret = melon.exec();

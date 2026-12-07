@@ -1,0 +1,227 @@
+name: Emulator builds
+
+# Retro Pocket's own builds of the emulators its online rooms start: each project's official source at
+# a pinned commit, plus Retro Pocket's patch from tools/patches, built the way the project builds its
+# own releases. The patches let a room's players skip the emulators' multiplayer menus: Retro Pocket
+# tells the emulator to host or join (README: "Our builds of the emulators"). Each build says
+# "Retro Pocket" in its version. The packages are checked and hashed here; tools/install_emulators.py
+# pins what Retro Pocket installs.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/patches/**'
+      - '.github/workflows/emulators.yml'
+
+permissions:
+  contents: read
+
+env:
+  MELONDS_COMMIT: b86390e4428bf38ce4c1ce0e9ca446d6d25955e8  # melonDS 1.1
+  MELONDS_PATCH: rp/tools/patches/melonds-1.1.patch
+  # melonDS's own build information, shown in its About box
+  MELONDS_GIT_BRANCH: '1.1'
+  MELONDS_GIT_HASH: b86390e4428bf38ce4c1ce0e9ca446d6d25955e8
+  MELONDS_BUILD_PROVIDER: Retro Pocket (GitHub Actions)
+  MELONDS_VERSION_SUFFIX: ' (Retro Pocket)'
+
+jobs:
+  melonds-linux:
+    name: melonDS (Linux AppImage)
+    runs-on: ubuntu-22.04  # As melonDS's release: the AppImage runs on this Ubuntu and newer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: melonDS-emu/melonDS
+          ref: ${{ env.MELONDS_COMMIT }}
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$MELONDS_PATCH"
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install --allow-downgrades cmake ninja-build extra-cmake-modules libpcap0.8-dev libsdl2-dev libenet-dev \
+            qt6-{base,base-private,multimedia}-dev libqt6svg6-dev libarchive-dev libzstd-dev libfuse2 libfaad-dev zip
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DMELONDS_EMBED_BUILD_INFO=ON
+      - name: Build
+        run: |
+          cmake --build build
+          DESTDIR=AppDir cmake --install build
+      - name: Fetch the AppImage tools (pinned)
+        run: |
+          fetch() {
+            curl -sSfL -o "$1" "$2"
+            echo "$3  $1" | sha256sum -c -
+            chmod a+x "$1"
+          }
+          fetch linuxdeploy-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage \
+            c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+          fetch linuxdeploy-plugin-qt-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage \
+            15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724
+      - name: Build the AppImage
+        env:
+          QMAKE: /usr/lib/qt6/bin/qmake
+        run: ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt --output appimage
+      - name: Package
+        run: |
+          ls -l ./*.AppImage
+          zip -9 melonDS-1.1-rp-appimage-x86_64.zip melonDS-x86_64.AppImage
+          sha256sum melonDS-1.1-rp-appimage-x86_64.zip; stat -c '%s bytes' melonDS-1.1-rp-appimage-x86_64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: melonDS-1.1-rp-appimage-x86_64
+          path: melonDS-1.1-rp-appimage-x86_64.zip
+          compression-level: 0
+
+  melonds-windows:
+    name: melonDS (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 330  # vcpkg builds Qt from source the first time; later runs reuse its cache
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg_cache,readwrite
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: melonDS-emu/melonDS
+          ref: ${{ env.MELONDS_COMMIT }}
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        shell: bash
+        run: git apply --verbose "$MELONDS_PATCH"
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          pacboy: gcc:p cmake:p ninja:p make:p
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: vcpkg-x86_64-mingw-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-x86_64-mingw-${{ hashFiles('vcpkg.json') }}-
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: vcpkg.json
+      - name: Configure
+        run: cmake --preset=release-mingw-x86_64 -DMELONDS_EMBED_BUILD_INFO=ON
+      - name: Build
+        run: cmake --build --preset=release-mingw-x86_64
+      - name: Save vcpkg cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: vcpkg-x86_64-mingw-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build\release-mingw-x86_64\melonDS.exe -DestinationPath melonDS-1.1-rp-windows-x86_64.zip
+          Get-FileHash melonDS-1.1-rp-windows-x86_64.zip -Algorithm SHA256 | Format-List
+          (Get-Item melonDS-1.1-rp-windows-x86_64.zip).Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: melonDS-1.1-rp-windows-x86_64
+          path: melonDS-1.1-rp-windows-x86_64.zip
+          compression-level: 0
+
+  melonds-macos:
+    name: melonDS (macOS ${{ matrix.arch }})
+    runs-on: macos-15
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    env:
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg_cache,readwrite
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: melonDS-emu/melonDS
+          ref: ${{ env.MELONDS_COMMIT }}
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$MELONDS_PATCH"
+      - name: Install dependencies for package building
+        run: brew install autoconf automake autoconf-archive libtool python-setuptools
+      - name: Set up CMake
+        uses: lukka/get-cmake@latest
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: vcpkg-${{ matrix.arch }}-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ matrix.arch }}-osx-${{ hashFiles('vcpkg.json') }}-
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: vcpkg.json
+      - name: Build
+        uses: lukka/run-cmake@v10
+        with:
+          configurePreset: release-mac-${{ matrix.arch }}
+          buildPreset: release-mac-${{ matrix.arch }}
+          configurePresetAdditionalArgs: "['-DMELONDS_EMBED_BUILD_INFO=ON']"
+      - name: Save vcpkg cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: vcpkg-${{ matrix.arch }}-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+      - name: Compress app bundle
+        run: |
+          cd build/release-mac-${{ matrix.arch }}
+          zip -r -y ../../macOS-${{ matrix.arch }}.zip melonDS.app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: melonDS-macOS-${{ matrix.arch }}
+          path: macOS-${{ matrix.arch }}.zip
+          retention-days: 3
+
+  melonds-macos-universal:
+    name: melonDS (macOS universal)
+    needs: melonds-macos
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: melonDS-macOS-*
+      - name: Combine the two apps, as melonDS's release does
+        run: |
+          unzip -q melonDS-macOS-x86_64/*.zip -d x86_64
+          unzip -q melonDS-macOS-arm64/*.zip -d arm64
+          lipo {x86_64,arm64}/melonDS.app/Contents/MacOS/melonDS -create -output melonDS
+          cp -a arm64/melonDS.app melonDS.app
+          cp melonDS melonDS.app/Contents/MacOS/melonDS
+          codesign -s - --deep melonDS.app
+          lipo -archs melonDS.app/Contents/MacOS/melonDS
+          zip -r -y melonDS-1.1-rp-macOS-universal.zip melonDS.app
+          shasum -a 256 melonDS-1.1-rp-macOS-universal.zip; stat -f '%z bytes' melonDS-1.1-rp-macOS-universal.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: melonDS-1.1-rp-macOS-universal
+          path: melonDS-1.1-rp-macOS-universal.zip
+          compression-level: 0
