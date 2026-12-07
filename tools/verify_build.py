@@ -37,6 +37,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 TOOLS = Path(__file__).resolve().parent
@@ -274,7 +275,14 @@ def main(argv=None):
             fetched = []
             for source in covers.ART_SOURCES:  # One picture from each place box art comes from
                 game_id = next(g for g, entry in art.index.items() if entry['url'].startswith(source))
-                art._download(game_id)
+                for attempt in range(3):  # GameTDB takes seconds a picture, and now and then times out
+                    try:
+                        art._download(game_id)
+                        break
+                    except OSError as exc:
+                        if attempt == 2:
+                            raise RuntimeError(f'{game_id} from {source}, three tries: {exc}') from exc
+                        time.sleep(5)
                 path = art.path({'id': game_id})
                 if path is None:
                     raise RuntimeError(f'{game_id}: the download did not match covers-index.json')
