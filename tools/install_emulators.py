@@ -2,7 +2,8 @@
 """Install the emulators Retro Pocket uses into emulators/ beside app.py.
 
 Each archive is an official release, pinned by URL, size and SHA-256, and
-unpacked into its own folder. The libretro cores (mGBA, Gambatte, gpSP,
+unpacked into its own folder; melonDS is Retro Pocket's own build of its
+1.1 release (README: "Our builds of the emulators"). The libretro cores (mGBA, Gambatte, gpSP,
 Mesen, Snes9x, ParaLLEl N64) come from the libretro buildbot's current builds
 (they have no pinned releases), so each is checked to be a library for this
 computer and its SHA-256 is printed. Run it again to repair or update;
@@ -124,7 +125,10 @@ def _mgba(url, check, arch):  # Kept for --mgba-core and older callers
 
 _DOLPHIN = 'https://dl.dolphin-emu.org/releases/2609b'
 _CEMU = f'{GITHUB}/cemu-project/Cemu/releases/download/v2.6'
-_MELONDS = f'{GITHUB}/melonDS-emu/melonDS/releases/download/1.1'
+# Retro Pocket's own build of melonDS 1.1, which hosts or joins a room by itself (README: "Our builds
+# of the emulators"; .github/workflows/melonds.yml): the same layout as melonDS's own packages, with
+# its licence and RETRO-POCKET-BUILD.txt beside the program
+_MELONDS = f'{GITHUB}/bonquifo/retro-pocket/releases/download/melonds-1.1-rp1'
 _AZAHAR = f'{GITHUB}/azahar-emu/azahar/releases/download/2127.0.1'
 
 _WINDOWS = {
@@ -135,8 +139,9 @@ _WINDOWS = {
         'cbf710b8e6b29f0904e289a9b9a895548a2d7c7af5a3145c8279b97a69a09276', 6086795,
         'DeSmuME_0.9.13_x64.exe'),
     'melonds': Package(
-        'melonDS 1.1 (Nintendo DS, with local wireless play)', f'{_MELONDS}/melonDS-1.1-windows-x86_64.zip',
-        '9f3f8a244103be20b5b657af5b0ed1b2a66bb20a7181476a6d294c9a53d4f8c8', 19484283, 'melonDS.exe'),
+        "melonDS 1.1, Retro Pocket's build (Nintendo DS, with local wireless play)",
+        f'{_MELONDS}/melonDS-1.1-rp-windows-x86_64.zip',
+        '1b34bd44d51ca12a8a300e2377f27c29b24d24b1f8f523049871aee7d57b1ca3', 17788022, 'melonDS.exe'),
     'mupen64plus': Package(
         'Mupen64Plus 2.6.0 (Nintendo 64)',
         f'{GITHUB}/mupen64plus/mupen64plus-core/releases/download/2.6.0/mupen64plus-bundle-win64-2.6.0.zip',
@@ -160,8 +165,8 @@ _WINDOWS = {
 # Cemu is Intel-only: Apple Silicon Macs run it with Rosetta.
 _MACOS_SHARED = {
     'melonds': Package(
-        'melonDS 1.1 (Nintendo DS)', f'{_MELONDS}/melonDS-1.1-macOS-universal.zip',
-        '79843a5e5cab93188bd11942bff5440b9505ee91c6f526f7e90c22e3cff6718d', 24378474,
+        "melonDS 1.1, Retro Pocket's build (Nintendo DS)", f'{_MELONDS}/melonDS-1.1-rp-macOS-universal.zip',
+        '06eaa871ec622e6f1d835c919f38f76d6f426026fdd5500bbe2ffa1eaba614f9', 24047697,
         'melonDS.app/Contents/MacOS/melonDS'),
     'ares': Package(
         'ares v148 (Nintendo 64)',
@@ -200,8 +205,9 @@ _MACOS_X86_64 = {
 _LINUX = {
     **_cores('linux-x86_64'),
     'melonds': Package(
-        'melonDS 1.1 (Nintendo DS, with local wireless play)', f'{_MELONDS}/melonDS-1.1-appimage-x86_64.zip',
-        'bf377420a2e95f2cd2cdda17d5372b51c2534f858b038db9ec6d129554875124', 34289284,
+        "melonDS 1.1, Retro Pocket's build (Nintendo DS, with local wireless play)",
+        f'{_MELONDS}/melonDS-1.1-rp-appimage-x86_64.zip',
+        '9995303c57ac149d78d956b3d9116ce89ce77f5684a71354e491d1b36404aca9', 34296307,
         'melonDS-x86_64.AppImage', 'x86_64'),
     'azahar': Package(
         'Azahar 2127.0.1 (Nintendo 3DS)', f'{_AZAHAR}/azahar.AppImage',

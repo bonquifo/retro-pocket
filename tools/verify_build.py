@@ -42,6 +42,9 @@ import traceback
 
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
+# Systems whose emulator must be Retro Pocket's own build, which joins online rooms by itself
+# (README: "Our builds of the emulators")
+OUR_BUILDS = {'ds'}
 
 
 def cpu():
@@ -251,6 +254,7 @@ def main(argv=None):
     for system, module in (('ds', 'ds'), ('n64', 'n64'), ('3ds', 'azahar_backend')):
         def find(system=system, module=module):
             from install_emulators import architectures
+            import compat
             backend = importlib.import_module(module)
             try:
                 program = backend._find_executable()
@@ -261,8 +265,11 @@ def main(argv=None):
             built_for = architectures(program)
             if built_for and args.arch not in built_for:
                 raise RuntimeError(f'{program} is built for {sorted(built_for)}')
+            ours = system in OUR_BUILDS
+            if ours and not compat.our_build(program):  # README: "Our builds of the emulators"
+                raise RuntimeError(f"{program} is not Retro Pocket's own build (no {compat.OUR_BUILD} beside it)")
             programs[system] = program
-            return f'{program} ({", ".join(sorted(built_for)) or "script"})'
+            return f'{program} ({", ".join(sorted(built_for)) or "script"}{", our build" if ours else ""})'
         checks.run(f'{system.upper()} emulator', find)
 
     if args.notarized:
@@ -353,11 +360,16 @@ def run_emulators(checks, programs, scratch, arch):
             checks.run('ares starts', lambda: run_program(
                 [programs['n64'], '--settings-file', scratch / 'ares-settings.bml', '--version'], ''))
         if '3ds' in programs:
-            def azahar():
-                (scratch / 'azahar' / 'user').mkdir(parents=True)  # Portable mode, as for a game
+            def azahar():  # A per-game copy of Azahar.app, as Play makes it, beside a "user" folder
+                profile = scratch / 'azahar'
+                (profile / 'user').mkdir(parents=True)
+                bundle = compat.bundle_of(programs['3ds'])
+                files, links = compat.bundle_files(bundle)
+                compat.private_install(files, profile, links=links)
                 # -v: Azahar's command-line check takes short options only (--version is the Qt window's).
-                return run_program([programs['3ds'], '-v'], 'azahar', cwd=scratch / 'azahar')
-            checks.run('Azahar starts', azahar)
+                return run_program([profile / programs['3ds'].relative_to(bundle.parent), '-v'], 'azahar',
+                                   cwd=profile)
+            checks.run('Azahar starts (per-game copy)', azahar)
 
         def codesign(*arguments):
             result = subprocess.run(['/usr/bin/codesign', '--verify', *map(str, arguments)],

@@ -207,23 +207,79 @@ def link_or_copy(source: Path, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def private_install(files, target: Path, limit=1000) -> None:
+def _leads_further_in(relative: str, text: str) -> bool:
+    """Whether a symbolic link at ``relative`` holding ``text`` leads only further into the folder
+    it is in. Every link of a copy keeping to this, no path through them leaves that folder."""
+    parts = text.replace('\\', '/').split('/')
+    return len(Path(relative).parts) > 1 and not os.path.isabs(text) and not text.startswith(('/', '\\')) \
+        and all(part not in ('', '.', '..') for part in parts)
+
+
+def bundle_files(bundle: Path):
+    """What a macOS app bundle is made of, for private_install: its files as (relative name, path)
+    pairs and its symbolic links (as in Qt's frameworks: ``Versions/Current -> A``) as (relative
+    name, link text) pairs, the names starting with the bundle's own (``X.app/Contents/...``).
+    Links leading anywhere but further into their folder are left out."""
+    bundle = Path(bundle)
+    files, links = [], []
+    for folder, folders, names in os.walk(bundle):  # Never goes through links to folders
+        for name in folders + names:
+            path = Path(folder) / name
+            relative = path.relative_to(bundle.parent).as_posix()
+            if path.is_symlink():
+                text = os.readlink(path)
+                if _leads_further_in(relative, text):
+                    links.append((relative, text))
+            elif name in names and path.is_file():
+                files.append((relative, path))
+    return sorted(files), sorted(links)
+
+
+def _place_link(text: str, path: Path) -> None:
+    """A symbolic link at ``path`` holding ``text``, replacing a stale file or link (never a folder)."""
+    try:
+        if os.readlink(path) == text:
+            return
+    except FileNotFoundError:
+        pass
+    except OSError:  # Something other than a link
+        if path.is_dir():
+            raise ValueError(f'A folder is where the emulator has a link: {path}') from None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.link')
+    temporary.unlink(missing_ok=True)
+    try:
+        os.symlink(text, temporary, target_is_directory=(path.parent / text).is_dir())  # Windows asks
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def private_install(files, target: Path, limit=1000, links=()) -> None:
     """Give a game its own portable copy of an emulator, made of hard links.
 
     ``files`` are (relative name, source path) pairs. Windows emulators keep
     their settings next to their executable (portable mode), so each game
-    runs a linked copy whose folder holds that game's own settings and saves.
-    Links cost no disk space; files are only copied when the data directory
-    is on another drive.
+    runs a linked copy whose folder holds that game's own settings and saves;
+    some macOS ones look beside their app. Links cost no disk space; files are
+    only copied when the data directory is on another drive. ``links`` are
+    (relative name, link text) pairs for the symbolic links a macOS app holds
+    (bundle_files), made after the files; each must lead further into its folder.
     """
-    files = list(files)
-    if len(files) > limit:
-        raise ValueError(f'{target.name}: the emulator folder holds {len(files)} files; '
+    files, links = list(files), list(links)
+    if len(files) + len(links) > limit:
+        raise ValueError(f'{target.name}: the emulator folder holds {len(files) + len(links)} files; '
                          'install the emulator into a folder of its own')
-    for relative, source in files:
+    for relative, _ in files + links:
         if Path(relative).is_absolute() or '..' in Path(relative).parts:
             raise ValueError(f'Unsafe emulator file name: {relative}')
+    for relative, text in links:
+        if not _leads_further_in(relative, text):
+            raise ValueError(f'Unsafe emulator link: {relative} -> {text}')
+    for relative, source in files:
         link_or_copy(Path(source), target / relative)
+    for relative, text in links:
+        _place_link(text, target / relative)
 
 
 def is_link(path: Path) -> bool:

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unicodedata
@@ -153,9 +154,11 @@ def room_environment(online) -> dict:
 
 
 def _environment(base, online):
-    """``base`` (an environment) for this launch: a room only when it asks for one."""
+    """``base`` (an environment) for this launch: a room only when it asks for one. RETRO_POCKET tells
+    Retro Pocket's build of Azahar for macOS that Retro Pocket started it, not a terminal, so it doesn't
+    first wait for a click on its warning about that."""
     env = {key: value for key, value in base.items() if key not in _ROOM_VARIABLES}
-    env.update(room_environment(online))
+    env.update(room_environment(online), RETRO_POCKET='1')
     return env
 
 
@@ -178,7 +181,8 @@ def _portable():
     """Whether Azahar runs in portable mode: a ``user`` folder holds everything.
 
     Windows: beside the per-game copy of azahar.exe. macOS: in its working
-    directory, the profile. Linux uses the XDG directories set at launch.
+    directory, the profile, which holds the per-game copy of Azahar.app.
+    Linux uses the XDG directories set at launch.
     """
     return compat.WINDOWS or compat.MACOS
 
@@ -212,6 +216,29 @@ def _seed_controls(profile: Path) -> None:
         output.write(_apply_controls(text))
     os.replace(output.name, ini)
     marker.touch(mode=0o600)
+
+
+# Where Azahar for macOS kept every game's saves before Retro Pocket gave each game its own copy
+_MAC_SHARED = Path.home() / 'Library' / 'Application Support' / 'Azahar'
+_SAVE_FOLDERS = ('sdmc', 'nand', 'sysdata')  # Game saves and extra data; the system's; its extra files
+
+
+def _carry_over_saves(user: Path, shared: Path) -> None:
+    """Copy the saves Azahar kept in ``shared`` for every game into a game's ``user`` folder, the
+    first time it starts with one of its own (no sdmc or nand in it yet). ``shared`` is only read."""
+    if any(os.path.lexists(user / name) for name in ('sdmc', 'nand')):
+        return
+    for name in _SAVE_FOLDERS:
+        source, target = shared / name, user / name
+        if not source.is_dir() or os.path.lexists(target):
+            continue
+        temporary = user / f'.{name}.{os.getpid()}.copy'
+        shutil.rmtree(temporary, ignore_errors=True)
+        try:
+            shutil.copytree(source, temporary, symlinks=True)
+            os.replace(temporary, target)
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _find_executable() -> Path:
@@ -267,12 +294,19 @@ def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.P
     profile = namespace / game_id
     if compat.MACOS:
         # Azahar for macOS uses a "user" folder in its working directory
-        # (portable mode); without one, ~/Library/Application Support/Azahar
-        # for every game.
+        # (portable mode), else ~/Library/Application Support/Azahar for every
+        # game. It starts by going to the folder its Azahar.app is in, so each
+        # game runs a linked copy of Azahar.app inside its profile.
         user = user_directory(profile)
         if any(compat.is_link(path) for path in (namespace, profile, user, user / 'config')):
             raise ValueError('Azahar profile roots must not be symlinks')
         user.mkdir(mode=0o700, parents=True, exist_ok=True)
+        bundle = compat.bundle_of(executable)
+        if bundle is not None:
+            files, links = compat.bundle_files(bundle)
+            compat.private_install(files, profile, links=links)
+            executable = profile / executable.relative_to(bundle.parent)
+        _carry_over_saves(user, _MAC_SHARED)
         _seed_controls(profile)
         if online:
             _apply_online(profile, online)

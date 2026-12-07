@@ -52,6 +52,7 @@ class AzaharLaunchTests(unittest.TestCase):
         self.rom.write_bytes(b'not a real cartridge')
         self.saves = self.root / 'my saves'
         self.enterContext(patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(self.exe)}))
+        self.enterContext(patch('azahar_backend._MAC_SHARED', self.root / 'no shared saves'))
 
     def reject_launch(self, rom, game_id, error, message):
         from azahar_backend import launch
@@ -79,11 +80,11 @@ class AzaharLaunchTests(unittest.TestCase):
         from azahar_backend import launch
         exe = support.program(self.root / 'Azahar reporter', STAND_IN.replace(
             "'count': count}", "'count': count, 'room': [os.environ.get('RETRO_POCKET_ROOM'), "
-                               "os.environ.get('RETRO_POCKET_NICKNAME')]}"))
-        rooms = (({'mode': 'azahar', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', 'P1 Ana']),
+                               "os.environ.get('RETRO_POCKET_NICKNAME'), os.environ.get('RETRO_POCKET')]}"))
+        rooms = (({'mode': 'azahar', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', 'P1 Ana', '1']),
                  ({'mode': 'azahar', 'name': 'Bo', 'players': 3, 'slot': 2, 'connect_address': '127.0.0.1',
-                   'tunnel_port': 50123}, ['join', 'P3 Bo']),
-                 (None, [None, None]))                                   # Played alone
+                   'tunnel_port': 50123}, ['join', 'P3 Bo', '1']),
+                 (None, [None, None, '1']))      # Played alone; always "started by Retro Pocket"
         with patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(exe), 'RETRO_POCKET_ROOM': 'host'}):
             for room, expected in rooms:  # The variable is never passed on from Retro Pocket's own
                 with self.subTest(room=room):
@@ -190,30 +191,101 @@ class AzaharLaunchTests(unittest.TestCase):
 
 
 class AzaharMacTest(unittest.TestCase):
-    def test_macos_runs_azahar_in_the_profile_with_a_portable_user_folder(self):
-        """Azahar for macOS uses a "user" folder in its working directory; no copy of the app is needed."""
-        from azahar_backend import config_file, launch
+    """Azahar for macOS goes to the folder its Azahar.app is in, then uses the "user" folder there."""
+    REPORT = ('import json, os, sys\nfrom pathlib import Path\n'
+              'Path("report.json").write_text(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), '
+              '"program": sys.argv[0], "portable": Path("user").is_dir()}))\n')
 
-        report = ('import json, os, sys\nfrom pathlib import Path\n'
-                  'Path("report.json").write_text(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), '
-                  '"portable": Path("user").is_dir()}))\n')
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            exe = support.program(root / 'azahar', report)
-            rom = root / 'game.3ds'
-            rom.write_bytes(b'x')
-            with patch('compat.MACOS', True), patch('compat.WINDOWS', False), \
-                    patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(exe)}):
-                self.assertEqual(launch(rom, '3ds-x', root / 'saves').wait(timeout=10), 0)
-                profile = root / 'saves' / 'azahar' / '3ds-x'
-                self.assertIn('[Controls]', config_file(profile).read_text())
-                self.assertEqual(config_file(profile), profile / 'user' / 'config' / 'qt-config.ini')
-            seen = json.loads((profile / 'report.json').read_text())
-            self.assertEqual(seen['argv'], [str(rom)])
-            self.assertEqual(Path(seen['cwd']).resolve(), profile.resolve())
-            self.assertTrue(seen['portable'])
-            self.assertEqual(sorted(p.name for p in profile.iterdir()),
-                             ['.retro-pocket-controls', 'report.json', 'user'])  # No copy of the program
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.rom = self.root / 'game.3ds'
+        self.rom.write_bytes(b'x')
+        self.shared = self.root / 'Application Support' / 'Azahar'
+        self.enterContext(patch('compat.MACOS', True))
+        self.enterContext(patch('compat.WINDOWS', False))
+        self.enterContext(patch('azahar_backend._MAC_SHARED', self.shared))
+        self.profile = self.root / 'saves' / 'azahar' / '3ds-x'
+
+    def play(self, program):
+        from azahar_backend import launch
+        with patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(program)}):
+            self.assertEqual(launch(self.rom, '3ds-x', self.root / 'saves').wait(timeout=10), 0)
+        return json.loads((self.profile / 'report.json').read_text())
+
+    def azahar_app(self):
+        """A stand-in Azahar.app, with a Qt framework's file and, where links can be made, its links."""
+        app = self.root / 'emulators' / 'Azahar.app'
+        (app / 'Contents' / 'MacOS').mkdir(parents=True)
+        program = support.program(app / 'Contents' / 'MacOS' / 'azahar', self.REPORT)
+        framework = app / 'Contents' / 'Frameworks' / 'QtCore.framework'
+        (framework / 'Versions' / 'A').mkdir(parents=True)
+        (framework / 'Versions' / 'A' / 'QtCore').write_bytes(b'library')
+        (app / 'Contents' / 'Info.plist').write_text('<plist/>')
+        return app, program
+
+    def test_a_program_outside_an_app_runs_in_the_profile_with_a_portable_user_folder(self):
+        from azahar_backend import config_file
+
+        seen = self.play(support.program(self.root / 'azahar', self.REPORT))
+        self.assertIn('[Controls]', config_file(self.profile).read_text())
+        self.assertEqual(config_file(self.profile), self.profile / 'user' / 'config' / 'qt-config.ini')
+        self.assertEqual(seen['argv'], [str(self.rom)])
+        self.assertEqual(Path(seen['cwd']).resolve(), self.profile.resolve())
+        self.assertTrue(seen['portable'])
+        self.assertEqual(sorted(p.name for p in self.profile.iterdir()),
+                         ['.retro-pocket-controls', 'report.json', 'user'])  # No copy of the program
+
+    def test_each_game_runs_a_linked_copy_of_azahar_app_in_its_profile(self):
+        app, program = self.azahar_app()
+        seen = self.play(program)
+        copy = self.profile / 'Azahar.app'
+        self.assertEqual(Path(seen['program']).resolve(), (copy / 'Contents' / 'MacOS' / program.name).resolve())
+        self.assertEqual(Path(seen['cwd']).resolve(), self.profile.resolve())  # Where Azahar.app is
+        self.assertTrue(seen['portable'])
+        for name in ('Contents/Info.plist', 'Contents/Frameworks/QtCore.framework/Versions/A/QtCore'):
+            self.assertTrue(os.path.samefile(copy / name, app / name), name)  # Hard links
+        self.assertTrue((self.profile / 'user' / 'config' / 'qt-config.ini').is_file())
+        self.assertEqual(list(app.parent.iterdir()), [app])  # Nothing beside the installed app
+
+    def test_the_copy_keeps_the_links_inside_the_app_and_drops_any_leading_out(self):
+        app, program = self.azahar_app()
+        framework = app / 'Contents' / 'Frameworks' / 'QtCore.framework'
+        support.symlink(self, framework / 'Versions' / 'Current', Path('A'), directory=True)
+        support.symlink(self, framework / 'QtCore', Path('Versions/Current/QtCore'))
+        outside = self.root / 'outside'
+        outside.mkdir()
+        support.symlink(self, framework / 'Up', Path('../../..'), directory=True)
+        support.symlink(self, framework / 'Out', outside, directory=True)
+        self.play(program)
+        copied = self.profile / 'Azahar.app' / 'Contents' / 'Frameworks' / 'QtCore.framework'
+        self.assertEqual(os.readlink(copied / 'Versions' / 'Current'), 'A')
+        self.assertEqual(os.readlink(copied / 'QtCore'), str(Path('Versions/Current/QtCore')))
+        self.assertEqual((copied / 'QtCore').read_bytes(), b'library')
+        self.assertFalse(os.path.lexists(copied / 'Up'))
+        self.assertFalse(os.path.lexists(copied / 'Out'))
+        self.play(program)  # Unchanged links are kept
+        self.assertEqual(os.readlink(copied / 'Versions' / 'Current'), 'A')
+
+    def test_the_first_start_carries_over_the_saves_azahar_kept_for_every_game(self):
+        save = self.shared / 'sdmc' / 'Nintendo 3DS' / 'title' / 'save.bin'
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b'Gym badges')
+        (self.shared / 'nand' / 'data').mkdir(parents=True)
+        (self.shared / 'config').mkdir()
+        (self.shared / 'config' / 'qt-config.ini').write_text('[UI]\nshared=true\n')
+        _, program = self.azahar_app()
+        self.play(program)
+        user = self.profile / 'user'
+        self.assertEqual((user / 'sdmc' / 'Nintendo 3DS' / 'title' / 'save.bin').read_bytes(), b'Gym badges')
+        self.assertTrue((user / 'nand' / 'data').is_dir())
+        self.assertFalse((user / 'sysdata').exists())
+        self.assertNotIn('shared', (user / 'config' / 'qt-config.ini').read_text())  # Settings are the game's own
+        self.assertEqual(save.read_bytes(), b'Gym badges')  # Left as it was
+        (user / 'sdmc' / 'Nintendo 3DS' / 'title' / 'save.bin').write_bytes(b'Elite Four')
+        save.write_bytes(b'Gym badges, played elsewhere')
+        self.play(program)  # Only the first time
+        self.assertEqual((user / 'sdmc' / 'Nintendo 3DS' / 'title' / 'save.bin').read_bytes(), b'Elite Four')
+        self.assertEqual(sorted(p.name for p in user.iterdir()), ['config', 'nand', 'sdmc'])  # No leftovers
 
 
 class AzaharAutodetectTests(unittest.TestCase):

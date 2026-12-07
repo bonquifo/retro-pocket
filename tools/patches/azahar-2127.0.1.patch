@@ -1,8 +1,19 @@
 diff --git a/src/citra_qt/citra_qt.cpp b/src/citra_qt/citra_qt.cpp
-index 2bc32ec..5d5dc04 100644
+index 2bc32ec..aa67123 100644
 --- a/src/citra_qt/citra_qt.cpp
 +++ b/src/citra_qt/citra_qt.cpp
-@@ -558,6 +558,8 @@ GMainWindow::GMainWindow(Core::System& system_)
+@@ -510,7 +510,9 @@ GMainWindow::GMainWindow(Core::System& system_)
+     UpdateUITheme();
+ 
+ #ifdef __APPLE__
+-    if (AppleUtils::IsRunningFromTerminal()) {
++    // Retro Pocket: it starts Azahar itself, which this takes for a terminal (any parent process but
++    // launchd); the warning would wait for a click before every game, and before a room's game starts
++    if (AppleUtils::IsRunningFromTerminal() && qEnvironmentVariableIsEmpty("RETRO_POCKET")) {
+         QMessageBox::warning(
+             this, tr("Warning"),
+             tr("The `azahar` executable is being run directly rather than via the Azahar.app "
+@@ -558,6 +560,8 @@ GMainWindow::GMainWindow(Core::System& system_)
      if (!game_path.isEmpty()) {
          BootGame(game_path);
      }

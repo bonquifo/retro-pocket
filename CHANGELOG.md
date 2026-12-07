@@ -10,8 +10,14 @@ so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
 ## Unreleased: Rooms that start by themselves
+### New
+- Nintendo DS rooms connect by themselves: when the game opens, the host's emulator is already hosting and everyone else's joins it, with nothing to click. If a friend's computer is quicker than the host's, it waits for it.
+### Improved
+- In GameCube and Wii rooms, each player's name in Dolphin starts with their seat in the room (P1, P2...).
 ### Fixed
 - On Windows, a friend's game no longer loses its way to the host's when the emulator has to try connecting more than once.
+- In 3DS rooms, the emulator's Host and Join windows come with the room's details filled in, as they were meant to.
+- On a Mac, each 3DS game keeps its own saves and settings, as on Windows and Linux, and uses the controls Retro Pocket sets up. Saves you already have are copied over the first time each game starts.
 
 ## v1.5.0: More players on the DS
 ### New

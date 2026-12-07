@@ -32,10 +32,12 @@ env:
   NOTICE: |
     Azahar 2127.0.1, built by Retro Pocket
 
-    This is Azahar 2127.0.1 built from its official source with one change:
+    This is Azahar 2127.0.1 built from its official source with two changes:
     when Retro Pocket starts it for an online room, it hosts or joins the
     room by itself, under the name Retro Pocket gives, so nobody needs its
-    Multiplayer menu. Started any other way, it works as Azahar 2127.0.1 does.
+    Multiplayer menu; and on a Mac, started by Retro Pocket, it doesn't warn
+    that it was started by another program instead of from its app. Started
+    any other way, it works as Azahar 2127.0.1 does.
 
     Azahar's source:        https://github.com/azahar-emu/azahar/tree/2127.0.1
     Retro Pocket's change:  ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/tools/patches/azahar-2127.0.1.patch
