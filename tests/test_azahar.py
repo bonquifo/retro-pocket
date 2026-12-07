@@ -74,6 +74,40 @@ class AzaharLaunchTests(unittest.TestCase):
                 child.wait()
         return json.loads((self.saves / 'azahar' / game_id / 'child-report.json').read_text())
 
+    def test_a_room_tells_azahar_to_host_or_join_by_itself(self):
+        """Retro Pocket's build of Azahar reads these (tools/patches/azahar-2127.0.1.patch)."""
+        from azahar_backend import launch
+        exe = support.program(self.root / 'Azahar reporter', STAND_IN.replace(
+            "'count': count}", "'count': count, 'room': [os.environ.get('RETRO_POCKET_ROOM'), "
+                               "os.environ.get('RETRO_POCKET_NICKNAME')]}"))
+        rooms = (({'mode': 'azahar', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', 'P1 Ana']),
+                 ({'mode': 'azahar', 'name': 'Bo', 'players': 3, 'slot': 2, 'connect_address': '127.0.0.1',
+                   'tunnel_port': 50123}, ['join', 'P3 Bo']),
+                 (None, [None, None]))                                   # Played alone
+        with patch.dict(os.environ, {'RETRO_POCKET_AZAHAR': str(exe), 'RETRO_POCKET_ROOM': 'host'}):
+            for room, expected in rooms:  # The variable is never passed on from Retro Pocket's own
+                with self.subTest(room=room):
+                    child = launch(self.rom, '3ds-example', self.saves, online=room)
+                    self.assertEqual(child.wait(timeout=10), 0)
+                    seen = json.loads((self.saves / 'azahar' / '3ds-example' / 'child-report.json').read_text())
+                    self.assertEqual(seen['room'], expected)
+
+    def test_room_names_are_ones_azahar_takes_and_no_one_else_has(self):
+        import re
+        from azahar_backend import room_nickname
+        names = {}
+        for slot, name in enumerate(('Ana', 'Ana', 'Zoë Ödön', '', '!!!', 'A' * 40, ' spaced   out ', None)):
+            nickname = room_nickname({'name': name, 'slot': slot})
+            self.assertRegex(nickname, r'^[ a-zA-Z0-9._-]{4,20}$')
+            self.assertEqual(nickname, nickname.strip())
+            names[slot] = nickname
+        self.assertEqual(len(set(names.values())), len(names))
+        self.assertEqual(names[0], 'P1 Ana')
+        self.assertEqual(names[2], 'P3 Zoe Odon')
+        self.assertEqual(names[3], 'P4 Player')
+        self.assertEqual(names[6], 'P7 spaced out')
+        self.assertTrue(re.fullmatch('P6 A{17}', names[5]))
+
     def test_passes_absolute_rom_as_one_positional_argument(self):
         seen = self.run_child()
         self.assertEqual(seen['argv'], [str(self.rom)])

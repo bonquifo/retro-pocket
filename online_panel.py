@@ -76,13 +76,16 @@ MANY_GUIDES = {
 OUR_GUIDES = {
     'melonds': ('melonDS connects the room by itself. Then use the wireless mode in the game.',
                 "melonDS connects to {host}'s game by itself. Then use the wireless mode in the game."),
+    'azahar': ('Azahar opens the room by itself. Then use the wireless play in the game.',
+               "Azahar joins {host}'s room by itself. Then use the wireless play in the game."),
 }
 OUR_MANY_GUIDES = {
     'melonds': ('melonDS connects everyone by itself. In the game, you host the wireless play and everyone '
                 'joins you.',
                 "melonDS connects to {host}'s game by itself. In the game, join {host}'s wireless play."),
 }
-_EMULATOR_MODULES = {'melonds': 'ds'}  # The module whose _find_executable() finds the room's emulator
+# The module whose _find_executable() finds the room's emulator
+_EMULATOR_MODULES = {'melonds': 'ds', 'azahar': 'azahar_backend'}
 
 
 def joins_by_itself(mode):

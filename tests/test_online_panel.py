@@ -213,6 +213,17 @@ class TestJoining(unittest.TestCase):
                 self.assertFalse(online_panel.joins_by_itself('dolphin'))
             with mock.patch('ds._find_executable', side_effect=FileNotFoundError('no melonDS')):
                 self.assertFalse(online_panel.joins_by_itself('melonds'))
+            azahar = Path(folder) / 'azahar' / 'azahar.exe'  # Azahar's: the same, beside its program
+            azahar.parent.mkdir()
+            azahar.write_bytes(b'MZ')
+            with mock.patch('azahar_backend._find_executable', return_value=azahar):
+                self.assertFalse(online_panel.joins_by_itself('azahar'))
+                self.assertIn('Multiplayer >', online_panel.guide('azahar', True, 2, 'Ana'))
+                (azahar.parent / online_panel.compat.OUR_BUILD).write_text('ours', encoding='utf-8')
+                self.assertTrue(online_panel.joins_by_itself('azahar'))
+                self.assertEqual(online_panel.guide('azahar', False, 3), online_panel.OUR_GUIDES['azahar'][0])
+                self.assertEqual(online_panel.guide('azahar', True, 3, 'Ana'),
+                                 "Azahar joins Ana's room by itself. Then use the wireless play in the game.")
             app = Path(folder) / 'mac' / 'melonDS.app' / 'Contents' / 'MacOS' / 'melonDS'
             app.parent.mkdir(parents=True)
             app.write_bytes(b'')

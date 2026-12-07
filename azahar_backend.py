@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import unicodedata
 
 import compat
 from controls import C_KEYS, DPAD_KEYS, LAYOUT, qt_keycode
@@ -118,6 +119,34 @@ def multiplayer_settings(online):
         'host_type': '1',  # Unlisted: friends join with the address, not the public room list
         'max_player': str(max(2, min(16, int(online.get('players', 2))))),
     }
+
+
+def room_nickname(online) -> str:
+    """The player's name in an Azahar room: one Azahar's rooms take (4 to 20 letters, digits, spaces,
+    '.', '_' or '-') and no one else in the room has, as it starts with the player's seat."""
+    plain = unicodedata.normalize('NFKD', str(online.get('name') or ''))  # Zoë: Zoe
+    name = ' '.join(re.sub(r'[^A-Za-z0-9._ -]', '', plain).split()) or 'Player'
+    return f"P{int(online.get('slot', 0)) + 1} {name}"[:20].rstrip()
+
+
+_ROOM_VARIABLES = ('RETRO_POCKET_ROOM', 'RETRO_POCKET_NICKNAME')
+
+
+def room_environment(online) -> dict:
+    """What tells Retro Pocket's build of Azahar (tools/patches/azahar-2127.0.1.patch) to host or join
+    the room by itself, instead of the player using its Multiplayer menu: the host hosts the room its
+    settings describe, a guest joins it. Azahar's official builds ignore it."""
+    if not online or online.get('mode') != 'azahar':
+        return {}
+    return {'RETRO_POCKET_ROOM': 'host' if int(online.get('slot', 0)) == 0 else 'join',
+            'RETRO_POCKET_NICKNAME': room_nickname(online)}
+
+
+def _environment(base, online):
+    """``base`` (an environment) for this launch: a room only when it asks for one."""
+    env = {key: value for key, value in base.items() if key not in _ROOM_VARIABLES}
+    env.update(room_environment(online))
+    return env
 
 
 def _apply_online(profile: Path, online) -> None:
@@ -236,7 +265,7 @@ def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.P
         _seed_controls(profile)
         if online:
             _apply_online(profile, online)
-        return compat.popen([executable, rom], cwd=profile)
+        return compat.popen([executable, rom], cwd=profile, env=_environment(os.environ, online))
     if compat.WINDOWS:
         # Azahar for Windows has no option for its user folder: it uses a "user"
         # folder beside azahar.exe (portable mode), else %APPDATA%\Azahar for
@@ -250,9 +279,9 @@ def launch(rom: Path, game_id: str, save_dir: Path, online=None) -> subprocess.P
         _seed_controls(profile)
         if online:
             _apply_online(profile, online)
-        return compat.popen([profile / executable.name, rom], cwd=profile)
+        return compat.popen([profile / executable.name, rom], cwd=profile, env=_environment(os.environ, online))
 
-    env = dict(os.environ)
+    env = _environment(os.environ, online)
     roots = [namespace, profile, profile / 'user']  # Linux portable mode precedes XDG.
     for kind in ('DATA', 'CONFIG', 'CACHE'):
         directory = profile / kind.lower()
