@@ -349,17 +349,25 @@ class AzaharControlsTest(unittest.TestCase):
             profile = Path(tmp)
             ini = azahar_backend.config_file(profile)
             ini.parent.mkdir(parents=True)
-            # As Azahar writes it after a first run: defaults marked as such.
-            ini.write_text('[Multiplayer]\nnickname=\nnickname\\default=true\nport=24872\nport\\default=true\n'
-                           '\n[UI]\nkeep=1\n')
+            # As Azahar writes it after a first run: the dialogs' values in [UI], as Multiplayer\ keys,
+            # defaults marked as such; and the [Multiplayer] section earlier versions of Retro Pocket wrote,
+            # which Azahar never read.
+            ini.write_text('[Multiplayer]\nip=127.0.0.1\nip\\default=false\n\n'
+                           '[UI]\nkeep=1\nMultiplayer\\ip=\nMultiplayer\\ip\\default=true\n'
+                           'Multiplayer\\port=24872\nMultiplayer\\port\\default=true\n\n[Utility]\nmine=1\n')
             azahar_backend._apply_online(profile, {'name': 'Ann "A" Lee', 'tunnel_port': 50123,
                                                    'connect_address': '127.0.0.1', 'players': 3})
             text = ini.read_text()
-            for line in ('nickname="Ann A Lee"', 'nickname\\default=false', 'port="50123"', 'port\\default=false',
-                         'ip="127.0.0.1"', 'room_port="24872"', 'host_type="1"', 'max_player="3"'):
-                self.assertIn(line, text.splitlines())
-            self.assertNotIn('nickname\\default=true', text)
-            self.assertTrue(text.endswith('[UI]\nkeep=1\n'))
+            lines = text.splitlines()
+            for line in ('Multiplayer\\port="50123"', 'Multiplayer\\port\\default=false', 'Multiplayer\\ip="127.0.0.1"',
+                         'Multiplayer\\room_port="24872"', 'Multiplayer\\host_type="1"', 'Multiplayer\\max_player="3"'):
+                self.assertIn(line, lines)
+            ui = lines[lines.index('[UI]') + 1:lines.index('[Utility]')]
+            self.assertIn('Multiplayer\\ip="127.0.0.1"', ui)  # In the section Azahar reads
+            self.assertIn('keep=1', ui)
+            self.assertNotIn('Multiplayer\\ip\\default=true', text)
+            self.assertNotIn('[Multiplayer]', text)
+            self.assertTrue(text.endswith('[Utility]\nmine=1\n'))
             # A name Azahar's Host Room takes: it refuses others (citra_qt/multiplayer/validation.h)
-            room_name = next(line for line in text.splitlines() if line.startswith('room_name='))
-            self.assertRegex(room_name, r'^room_name="?[a-zA-Z0-9._\- ]{4,20}"?$')
+            room_name = next(line for line in lines if line.startswith('Multiplayer\\room_name='))
+            self.assertRegex(room_name, r'^Multiplayer\\room_name="?[a-zA-Z0-9._\- ]{4,20}"?$')

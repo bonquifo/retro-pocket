@@ -110,16 +110,25 @@ ROOM_NAME = 'Retro Pocket room'  # Azahar refuses to host under another name tha
 
 
 def multiplayer_settings(online):
-    """Azahar's Multiplayer dialogs, filled in from the lobby: the host's Host Room, a guest's Direct Connect."""
-    name = ' '.join(''.join(c for c in str(online.get('name', 'Player')) if c.isprintable() and c != '"').split())
-    name = name[:20] or 'Player'
-    return {
-        'nickname': name, 'room_nickname': name,
-        'ip': online.get('connect_address', '127.0.0.1'), 'port': str(online.get('tunnel_port', ROOM_PORT)),
-        'room_name': ROOM_NAME, 'room_port': str(ROOM_PORT),
-        'host_type': '1',  # Unlisted: friends join with the address, not the public room list
-        'max_player': str(max(2, min(16, int(online.get('players', 2))))),
-    }
+    """Azahar's Multiplayer dialogs, filled in from the lobby: the host's Host Room, a guest's Direct Connect.
+    Azahar keeps them in its [UI] section, as Multiplayer\\ keys (its QtConfig::ReadMultiplayerValues).
+    It has no setting for the player's name: Retro Pocket's build takes it from room_environment."""
+    return {f'Multiplayer\\{key}': value for key, value in (
+        ('ip', online.get('connect_address', '127.0.0.1')), ('port', str(online.get('tunnel_port', ROOM_PORT))),
+        ('room_name', ROOM_NAME), ('room_port', str(ROOM_PORT)),
+        ('host_type', '1'),  # Unlisted: friends join with the address, not the public room list
+        ('max_player', str(max(2, min(16, int(online.get('players', 2)))))))}
+
+
+def _drop_section(text, header):
+    """``text`` (a Qt ini) without the section ``header``."""
+    lines = text.splitlines()
+    try:
+        start = lines.index(f'[{header}]')
+    except ValueError:
+        return text
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith('[')), len(lines))
+    return '\n'.join(lines[:start] + lines[end:]) + '\n'
 
 
 def room_nickname(online) -> str:
@@ -160,7 +169,8 @@ def _apply_online(profile: Path, online) -> None:
         text = ''
     ini.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=ini.parent, delete=False) as output:
-        output.write(_set_section(text, 'Multiplayer', multiplayer_settings(online)))
+        # Earlier versions wrote a [Multiplayer] section of their own, which Azahar never read
+        output.write(_set_section(_drop_section(text, 'Multiplayer'), 'UI', multiplayer_settings(online)))
     os.replace(output.name, ini)
 
 
