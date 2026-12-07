@@ -9,6 +9,10 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
+## Unreleased: Rooms that start by themselves
+### Fixed
+- On Windows, a friend's game no longer loses its way to the host's when the emulator has to try connecting more than once.
+
 ## v1.5.0: More players on the DS
 ### New
 - Nintendo DS rooms take as many players as the game does, not just two: four in Mario Party DS, up to eight in Mario Kart DS's own wireless races. With three or more, the host starts the wireless play in the game and everyone joins it; the room says so.
