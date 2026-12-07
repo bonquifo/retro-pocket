@@ -360,3 +360,6 @@ class AzaharControlsTest(unittest.TestCase):
                 self.assertIn(line, text.splitlines())
             self.assertNotIn('nickname\\default=true', text)
             self.assertTrue(text.endswith('[UI]\nkeep=1\n'))
+            # A name Azahar's Host Room takes: it refuses others (citra_qt/multiplayer/validation.h)
+            room_name = next(line for line in text.splitlines() if line.startswith('room_name='))
+            self.assertRegex(room_name, r'^room_name="?[a-zA-Z0-9._\- ]{4,20}"?$')

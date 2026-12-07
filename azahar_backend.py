@@ -106,6 +106,7 @@ def _apply_controls(text):
 
 
 ROOM_PORT = 24872  # Azahar's multiplayer rooms (UDP); lobby.TUNNEL_PORTS
+ROOM_NAME = 'Retro Pocket room'  # Azahar refuses to host under another name than 4 to 20 of A-Z, 0-9, ._- and spaces
 
 
 def multiplayer_settings(online):
@@ -115,7 +116,7 @@ def multiplayer_settings(online):
     return {
         'nickname': name, 'room_nickname': name,
         'ip': online.get('connect_address', '127.0.0.1'), 'port': str(online.get('tunnel_port', ROOM_PORT)),
-        'room_name': f'Retro Pocket: {name}'[:40], 'room_port': str(ROOM_PORT),
+        'room_name': ROOM_NAME, 'room_port': str(ROOM_PORT),
         'host_type': '1',  # Unlisted: friends join with the address, not the public room list
         'max_player': str(max(2, min(16, int(online.get('players', 2))))),
     }
