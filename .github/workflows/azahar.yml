@@ -261,6 +261,8 @@ jobs:
     name: Publish the builds
     # Only when asked for by hand. A prerelease: Retro Pocket's update check and Patch Notes page skip
     # those, and its own releases' v tags (build.yml) never collide with these.
+    # Start it on main's newest commit, and push nothing to main until it's done: if main moves on
+    # first, GitHub doesn't let the run's token make the tag (HTTP 403: Resource not accessible).
     if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
     needs: [linux, macos, windows]
     runs-on: ubuntu-latest

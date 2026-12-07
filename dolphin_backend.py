@@ -92,7 +92,7 @@ def settings(online=None, game_folder=None) -> dict:
               'AutoUpdate': {'UpdateTrack': ''}}
     if online:
         values['NetPlay'] = {
-            'Nickname': ' '.join(online.get('name', 'Player').split())[:30] or 'Player',
+            'Nickname': room_nickname(online),
             'TraversalChoice': 'direct', 'UseUPNP': 'False', 'HostPort': str(NETPLAY_PORT),
             'Address': '127.0.0.1', 'ConnectPort': str(online.get('tunnel_port', NETPLAY_PORT)),
         }
@@ -101,7 +101,15 @@ def settings(online=None, game_folder=None) -> dict:
     return values
 
 
-_NETPLAY_VARIABLES = ('RETRO_POCKET_NETPLAY', 'RETRO_POCKET_NETPLAY_GAME', 'RETRO_POCKET_NETPLAY_PLAYERS')
+def room_nickname(online) -> str:
+    """The player's name in a NetPlay session, at most 30 characters as Dolphin's are: it starts with
+    their seat ("P2 Bo"), which Retro Pocket's build of Dolphin gives them as their player number and
+    controller whoever connects first, so player 1, the one Dolphin takes for the host, is the host's."""
+    name = ' '.join(str(online.get('name') or '').split()) or 'Player'
+    return f"P{int(online.get('slot', 0)) + 1} {name}"[:30].rstrip()
+
+
+_NETPLAY_VARIABLES = ('RETRO_POCKET_NETPLAY','RETRO_POCKET_NETPLAY_GAME', 'RETRO_POCKET_NETPLAY_PLAYERS')
 
 
 def netplay_environment(online, rom: Path) -> dict:

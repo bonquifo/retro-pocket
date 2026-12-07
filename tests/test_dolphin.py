@@ -113,16 +113,22 @@ class DolphinLaunchTests(unittest.TestCase):
         import dolphin_backend
         exe = support.program(self.root / 'Dolphin reporter', NETPLAY_REPORTER)
         game = str(self.rom.resolve())
-        rooms = (({'mode': 'dolphin', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', game, '3']),
-                 ({'mode': 'dolphin', 'name': 'Bo', 'players': 3, 'slot': 2, 'tunnel_port': 50123},
-                  ['join', game, '3']))
+        rooms = (({'mode': 'dolphin', 'name': 'Ana', 'players': 3, 'slot': 0}, ['host', game, '3'], 'P1 Ana'),
+                 ({'mode': 'dolphin', 'name': ' Bo  Bo ', 'players': 3, 'slot': 2, 'tunnel_port': 50123},
+                  ['join', game, '3'], 'P3 Bo Bo'))
         with patch.dict(os.environ, {'RETRO_POCKET_DOLPHIN': str(exe), 'RETRO_POCKET_NETPLAY': 'host'}):
-            for room, expected in rooms:
+            for room, expected, nickname in rooms:
                 with self.subTest(room=room):
                     child = dolphin_backend.launch(self.rom, 'gcn-test', self.saves, online=room)
                     self.assertEqual(child.wait(timeout=10), 0)
                     seen = json.loads((self.saves / 'gcn-test' / 'netplay.json').read_text())
                     self.assertEqual(seen, expected)
+                    # Its seat first: the patch gives each player their seat's player number and controller
+                    ini = (self.saves / 'gcn-test' / 'Config' / 'Dolphin.ini').read_text(encoding='utf-8')
+                    self.assertIn(f'Nickname = {nickname}\n', ini)
+        # Dolphin takes names of up to 30 characters
+        self.assertEqual(dolphin_backend.room_nickname({'name': 'Z' * 40, 'slot': 1}), 'P2 ' + 'Z' * 27)
+        self.assertEqual(dolphin_backend.room_nickname({'name': '  ', 'slot': 0}), 'P1 Player')
         # Played alone, or a Nintendo WFC room (the game goes online itself): never passed on from
         # Retro Pocket's own environment
         inherited = {'PATH': 'x', 'RETRO_POCKET_NETPLAY': 'host', 'RETRO_POCKET_NETPLAY_PLAYERS': '4'}

@@ -1,3 +1,88 @@
+diff --git a/Source/Core/Core/NetPlayServer.cpp b/Source/Core/Core/NetPlayServer.cpp
+index f345d3d..6429a93 100644
+--- a/Source/Core/Core/NetPlayServer.cpp
++++ b/Source/Core/Core/NetPlayServer.cpp
+@@ -7,6 +7,7 @@
+ #include <chrono>
+ #include <cstddef>
+ #include <cstdio>
++#include <cstdlib>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+@@ -431,6 +432,40 @@ static void SendSyncIdentifier(sf::Packet& spac, const SyncIdentifier& sync_iden
+     spac << x;
+ }
+ 
++// Retro Pocket: started by Retro Pocket to host a room, Dolphin gives each of the room's players,
++// whom Retro Pocket names "P<seat> <name>", their seat's player number and controller, whoever
++// connects first. Player 1, the one Dolphin takes for the host, is then always the host's.
++static bool RetroPocketHosting()
++{
++  const char* netplay = std::getenv("RETRO_POCKET_NETPLAY");
++  return netplay != nullptr && std::string_view(netplay) == "host";
++}
++
++static PlayerId RetroPocketSeat(const std::string& name, const auto& players)
++{
++  if (!RetroPocketHosting() || !name.starts_with('P'))
++    return 0;
++  unsigned seat = 0;
++  size_t end = 1;
++  while (end < name.size() && end < 4 && name[end] >= '0' && name[end] <= '9')
++    seat = seat * 10 + (name[end++] - '0');
++  if (end == 1 || end >= name.size() || name[end] != ' ' || seat < 1 || seat > 255 ||
++      players.contains(static_cast<PlayerId>(seat)))
++  {
++    return 0;
++  }
++  return static_cast<PlayerId>(seat);
++}
++
++static void RetroPocketSeatController(PadMappingArray& mappings, PlayerId pid)
++{
++  const size_t seat = pid - size_t{1};
++  if (seat < mappings.size() && mappings[seat] == 0)
++    mappings[seat] = pid;
++  else if (const auto free = std::ranges::find(mappings, PlayerId{0}); free != mappings.end())
++    *free = pid;
++}
++
+ // called from ---NETPLAY--- thread
+ ConnectionError NetPlayServer::OnConnect(ENetPeer* incoming_connection, sf::Packet& received_packet)
+ {
+@@ -446,12 +481,17 @@ ConnectionError NetPlayServer::OnConnect(ENetPeer* incoming_connection, sf::Pack
+     return ConnectionError::ServerFull;
+ 
+   Client new_player{};
+-  new_player.pid = GiveFirstAvailableIDTo(incoming_connection);
+   new_player.socket = incoming_connection;
+ 
+   received_packet >> new_player.revision;
+   received_packet >> new_player.name;
+ 
++  new_player.pid = RetroPocketSeat(new_player.name, m_players);
++  if (new_player.pid == 0)
++    new_player.pid = GiveFirstAvailableIDTo(incoming_connection);
++  else
++    incoming_connection->data = new PlayerId(new_player.pid);
++
+   if (StringUTF8CodePointCount(new_player.name) > MAX_NAME_LENGTH)
+     return ConnectionError::NameTooLong;
+ 
+@@ -2264,6 +2304,12 @@ bool NetPlayServer::PlayerHasControllerMapped(const PlayerId pid) const
+ 
+ void NetPlayServer::AssignNewUserAPad(const Client& player)
+ {
++  if (RetroPocketHosting())
++  {
++    RetroPocketSeatController(m_pad_map, player.pid);
++    RetroPocketSeatController(m_wiimote_map, player.pid);
++    return;
++  }
+   for (PlayerId& mapping : m_pad_map)
+   {
+     // 0 means unmapped
 diff --git a/Source/Core/DolphinQt/MainWindow.cpp b/Source/Core/DolphinQt/MainWindow.cpp
 index 688ae6f..6c9a92f 100644
 --- a/Source/Core/DolphinQt/MainWindow.cpp

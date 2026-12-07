@@ -4,8 +4,9 @@ name: Dolphin build
 # Dolphin's official source at its 2609b tag plus Retro Pocket's patch (tools/patches/dolphin-2609b.patch),
 # built the way Dolphin's own instructions say (its CMake presets on Windows, BuildMacOSUniversalBinary.py
 # on macOS, with the Qt its 2609b releases ship). The patch lets a room's players skip Dolphin's NetPlay
-# window: Retro Pocket tells it to host or join, and the host's starts the game once everyone is in
-# (README: "Our builds of the emulators"). The patch is applied without a commit, so the build keeps
+# window: Retro Pocket tells it to host or join, each player gets their seat's player number and
+# controller whoever connects first, and the host's starts the game once everyone is in (README: "Our
+# builds of the emulators"). The patch is applied without a commit, so the build keeps
 # 2609b's commit and plays online with Dolphin 2609b; its version reads "2609b-dirty", and its About box
 # names Retro Pocket as its distributor. tools/install_emulators.py pins what Retro Pocket installs.
 
@@ -37,8 +38,9 @@ env:
 
     This is Dolphin 2609b built from its official source with one change:
     when Retro Pocket starts it for an online room, it hosts or joins the
-    room's NetPlay session by itself, and the host's starts the game once
-    everyone is in, so nobody needs its NetPlay window. Started any other
+    room's NetPlay session by itself, each player gets the controller of
+    their seat in the room, and the host's starts the game once everyone
+    is in, so nobody needs its NetPlay window. Started any other
     way, it works as Dolphin 2609b does. Its version reads 2609b-dirty
     because the change is applied to 2609b's source; it plays online with
     Dolphin 2609b.
@@ -165,6 +167,8 @@ jobs:
     name: Publish the builds
     # Only when asked for by hand. A prerelease: Retro Pocket's update check and Patch Notes page skip
     # those, and its own releases' v tags (build.yml) never collide with these.
+    # Start it on main's newest commit, and push nothing to main until it's done: if main moves on
+    # first, GitHub doesn't let the run's token make the tag (HTTP 403: Resource not accessible).
     if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
     needs: [windows, macos]
     runs-on: ubuntu-latest
@@ -192,7 +196,7 @@ jobs:
           {
             echo "Retro Pocket's own builds of Dolphin 2609b, for its online rooms on Windows and macOS. Retro Pocket installs them by itself: there's nothing here to download by hand."
             echo
-            echo "Each is Dolphin 2609b built from its official source ([2609b](https://github.com/dolphin-emu/dolphin/tree/$DOLPHIN_TAG)) with one change, [tools/patches/dolphin-2609b.patch]($SOURCE/tools/patches/dolphin-2609b.patch): started by Retro Pocket for an online room, it hosts or joins the room's NetPlay session by itself, and the host's starts the game once everyone is in. Started any other way, it works as Dolphin 2609b does, and it plays online with Dolphin 2609b. How they were built: [.github/workflows/dolphin.yml]($SOURCE/.github/workflows/dolphin.yml), [this run]($RUN)."
+            echo "Each is Dolphin 2609b built from its official source ([2609b](https://github.com/dolphin-emu/dolphin/tree/$DOLPHIN_TAG)) with one change, [tools/patches/dolphin-2609b.patch]($SOURCE/tools/patches/dolphin-2609b.patch): started by Retro Pocket for an online room, it hosts or joins the room's NetPlay session by itself, each player gets the controller of their seat in the room, and the host's starts the game once everyone is in. Started any other way, it works as Dolphin 2609b does, and it plays online with Dolphin 2609b. How they were built: [.github/workflows/dolphin.yml]($SOURCE/.github/workflows/dolphin.yml), [this run]($RUN)."
             echo
             echo "Dolphin is free software, most of it under the GNU General Public License, version 2 or later. Each package holds Dolphin's COPYING and Licenses, which say which licenses its parts come under, and RETRO-POCKET-BUILD.txt, which says what it is."
             echo
