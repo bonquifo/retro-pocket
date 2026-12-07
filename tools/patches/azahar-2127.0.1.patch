@@ -1,0 +1,176 @@
+diff --git a/src/citra_qt/citra_qt.cpp b/src/citra_qt/citra_qt.cpp
+index 2bc32ec..5d5dc04 100644
+--- a/src/citra_qt/citra_qt.cpp
++++ b/src/citra_qt/citra_qt.cpp
+@@ -558,6 +558,8 @@ GMainWindow::GMainWindow(Core::System& system_)
+     if (!game_path.isEmpty()) {
+         BootGame(game_path);
+     }
++    // Retro Pocket: host or join its online room by itself
++    QTimer::singleShot(0, multiplayer_state, &MultiplayerState::RetroPocketStart);
+ }
+ 
+ GMainWindow::~GMainWindow() {
+diff --git a/src/citra_qt/multiplayer/direct_connect.cpp b/src/citra_qt/multiplayer/direct_connect.cpp
+index 645ef8f..0a8f75d 100644
+--- a/src/citra_qt/multiplayer/direct_connect.cpp
++++ b/src/citra_qt/multiplayer/direct_connect.cpp
+@@ -51,6 +51,11 @@ void DirectConnectWindow::showEvent(QShowEvent* event) {
+     QDialog::showEvent(event);
+ }
+ 
++void DirectConnectWindow::RetroPocketConnect(const QString& nickname) {
++    ui->nickname->setText(nickname);
++    Connect();
++}
++
+ void DirectConnectWindow::Connect() {
+ 
+     int pos = 0;
+diff --git a/src/citra_qt/multiplayer/direct_connect.h b/src/citra_qt/multiplayer/direct_connect.h
+index 9e2e853..016f85d 100644
+--- a/src/citra_qt/multiplayer/direct_connect.h
++++ b/src/citra_qt/multiplayer/direct_connect.h
+@@ -26,6 +26,9 @@ public:
+ 
+     void RetranslateUi();
+ 
++    /// Retro Pocket: connect to the room as it is filled in, under this name.
++    void RetroPocketConnect(const QString& nickname);
++
+ protected:
+     void showEvent(QShowEvent* event) override;
+ 
+diff --git a/src/citra_qt/multiplayer/host_room.cpp b/src/citra_qt/multiplayer/host_room.cpp
+index bd98a3d..3f3cf16 100644
+--- a/src/citra_qt/multiplayer/host_room.cpp
++++ b/src/citra_qt/multiplayer/host_room.cpp
+@@ -107,6 +107,12 @@ std::unique_ptr<Network::VerifyUser::Backend> HostRoomWindow::CreateVerifyBacken
+     return verify_backend;
+ }
+ 
++void HostRoomWindow::RetroPocketHost(const QString& nickname) {
++    ui->username->setText(nickname);
++    ui->host_type->setCurrentIndex(1); // Unlisted: never on the public room list
++    Host();
++}
++
+ void HostRoomWindow::Host() {
+     QString username = ui->username->text();
+     int pos = 0;
+diff --git a/src/citra_qt/multiplayer/host_room.h b/src/citra_qt/multiplayer/host_room.h
+index f983edf..2af09fb 100644
+--- a/src/citra_qt/multiplayer/host_room.h
++++ b/src/citra_qt/multiplayer/host_room.h
+@@ -47,6 +47,9 @@ public:
+     void UpdateGameList(QStandardItemModel* list);
+     void RetranslateUi();
+ 
++    /// Retro Pocket: host the room as it is filled in, under this name, without showing the window.
++    void RetroPocketHost(const QString& nickname);
++
+ protected:
+     void showEvent(QShowEvent* event) override;
+ 
+diff --git a/src/citra_qt/multiplayer/state.cpp b/src/citra_qt/multiplayer/state.cpp
+index c6c4564..45c6ac4 100644
+--- a/src/citra_qt/multiplayer/state.cpp
++++ b/src/citra_qt/multiplayer/state.cpp
+@@ -7,6 +7,7 @@
+ #include <QIcon>
+ #include <QMessageBox>
+ #include <QStandardItemModel>
++#include <QTimer>
+ #include "citra_qt/multiplayer/client_room.h"
+ #include "citra_qt/multiplayer/direct_connect.h"
+ #include "citra_qt/multiplayer/host_room.h"
+@@ -120,7 +121,10 @@ void MultiplayerState::OnNetworkStateChanged(const Network::RoomMember::State& s
+     if (state == Network::RoomMember::State::Joined ||
+         state == Network::RoomMember::State::Moderator) {
+ 
+-        OnOpenNetworkRoom();
++        if (retro_pocket_nickname.isEmpty()) { // Retro Pocket shows its room itself
++            OnOpenNetworkRoom();
++        }
++        retro_pocket_tries = 0;
+         status_icon->setPixmap(QIcon::fromTheme(QStringLiteral("connected")).pixmap(16));
+         status_text->setText(tr("Connected"));
+         leave_room->setEnabled(true);
+@@ -137,6 +141,12 @@ void MultiplayerState::OnNetworkStateChanged(const Network::RoomMember::State& s
+ 
+ void MultiplayerState::OnNetworkError(const Network::RoomMember::Error& error) {
+     LOG_DEBUG(Frontend, "Network Error: {}", Network::GetErrorStr(error));
++    if (error == Network::RoomMember::Error::CouldNotConnect && retro_pocket_tries > 1) {
++        --retro_pocket_tries; // The host's room isn't open yet: try again
++        QTimer::singleShot(1000, this, &MultiplayerState::RetroPocketJoin);
++        return;
++    }
++    retro_pocket_tries = 0;
+     switch (error) {
+     case Network::RoomMember::Error::LostConnection:
+         NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::LOST_CONNECTION);
+@@ -289,6 +299,36 @@ void MultiplayerState::OnDirectConnectToRoom() {
+     BringWidgetToFront(direct_connect);
+ }
+ 
++void MultiplayerState::RetroPocketStart() {
++    const QByteArray mode = qgetenv("RETRO_POCKET_ROOM");
++    if (mode != "host" && mode != "join") {
++        return;
++    }
++    // Unique in the room (the 3DS username is the same in every new profile, and rooms refuse a
++    // name already there)
++    retro_pocket_nickname = QString::fromUtf8(qgetenv("RETRO_POCKET_NICKNAME"));
++    if (retro_pocket_nickname.isEmpty()) {
++        retro_pocket_nickname = QString::fromStdString(Service::CFG::GetUsername(system));
++    }
++    if (mode == "host") {
++        if (host_room == nullptr) {
++            host_room =
++                new HostRoomWindow(system, this, game_list_model, announce_multiplayer_session);
++        }
++        host_room->RetroPocketHost(retro_pocket_nickname);
++        return;
++    }
++    retro_pocket_tries = 30; // About three minutes: each try waits up to 5 seconds
++    RetroPocketJoin();
++}
++
++void MultiplayerState::RetroPocketJoin() {
++    if (direct_connect == nullptr) {
++        direct_connect = new DirectConnectWindow(system, this);
++    }
++    direct_connect->RetroPocketConnect(retro_pocket_nickname);
++}
++
+ bool MultiplayerState::IsHostingPublicRoom() const {
+     return announce_multiplayer_session->IsRunning();
+ }
+diff --git a/src/citra_qt/multiplayer/state.h b/src/citra_qt/multiplayer/state.h
+index c1749c6..fa66144 100644
+--- a/src/citra_qt/multiplayer/state.h
++++ b/src/citra_qt/multiplayer/state.h
+@@ -56,6 +56,12 @@ public:
+      */
+     void UpdateGameList(QStandardItemModel* game_list);
+ 
++    /**
++     * Retro Pocket: started by Retro Pocket for one of its online rooms (RETRO_POCKET_ROOM is
++     * "host" or "join"), host or join the room it filled in, so nobody needs the Multiplayer menu.
++     */
++    void RetroPocketStart();
++
+ public slots:
+     void OnNetworkStateChanged(const Network::RoomMember::State& state);
+     void OnNetworkError(const Network::RoomMember::Error& error);
+@@ -92,6 +98,10 @@ private:
+     Network::RoomMember::CallbackHandle<Network::RoomMember::Error> error_callback_handle;
+ 
+     bool show_notification = false;
++
++    void RetroPocketJoin();
++    QString retro_pocket_nickname; // This player's name in Retro Pocket's room, when it started one
++    int retro_pocket_tries = 0;    // Joins left while the host's room isn't open yet
+ };
+ 
+ Q_DECLARE_METATYPE(Common::WebResult);

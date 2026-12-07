@@ -1,0 +1,301 @@
+name: Azahar build
+
+# Retro Pocket's own build of Azahar, which its 3DS rooms start: Azahar's official source at its
+# 2127.0.1 tag plus Retro Pocket's patch (tools/patches/azahar-2127.0.1.patch), built the way Azahar
+# builds its own releases (its .github/workflows/build.yml and .ci scripts at that tag). The patch lets
+# a room's players skip Azahar's Multiplayer menu: Retro Pocket tells it to host or join, and under
+# which name (README: "Our builds of the emulators"). The packages keep the layout of Azahar's own;
+# tools/install_emulators.py pins what Retro Pocket installs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the builds as a prerelease with this tag, such as azahar-2127.0.1-rp1 (empty: only build)'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'tools/patches/azahar-*'
+      - '.github/workflows/azahar.yml'
+
+permissions:
+  contents: read
+
+env:
+  AZAHAR_TAG: 2127.0.1
+  AZAHAR_PATCH: rp/tools/patches/azahar-2127.0.1.patch
+  # Beside the program in every package, with Azahar's LICENSE.txt. Retro Pocket looks for this file
+  # (compat.OUR_BUILD) to know the emulator hosts or joins by itself.
+  NOTICE_NAME: RETRO-POCKET-BUILD.txt
+  NOTICE: |
+    Azahar 2127.0.1, built by Retro Pocket
+
+    This is Azahar 2127.0.1 built from its official source with one change:
+    when Retro Pocket starts it for an online room, it hosts or joins the
+    room by itself, under the name Retro Pocket gives, so nobody needs its
+    Multiplayer menu. Started any other way, it works as Azahar 2127.0.1 does.
+
+    Azahar's source:        https://github.com/azahar-emu/azahar/tree/2127.0.1
+    Retro Pocket's change:  ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/tools/patches/azahar-2127.0.1.patch
+    How it was built:       ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/azahar.yml
+    This build:             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    Azahar is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 2 of the License, or (at your option)
+    any later version. LICENSE.txt, beside this file, is the license text
+    Azahar comes with. Azahar comes with no warranty.
+
+jobs:
+  linux:
+    name: Azahar (Linux AppImage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      # Azahar's build environment, as its 2127.0.1 release used it (the image's "latest" since 2026-08-11)
+      image: opensauce04/azahar-build-environment@sha256:b62af13c7c6bf17bb530aa56ce67458f1cfba44379055865af0d12fbd060e2cd
+      options: -u 1001
+    env:
+      OS: linux
+      TARGET: appimage
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: azahar-emu/azahar
+          ref: ${{ env.AZAHAR_TAG }}
+          submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$AZAHAR_PATCH"
+      - name: Write the build notice
+        shell: bash
+        run: printf '%s' "$NOTICE" > "$NOTICE_NAME"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: azahar-linux-${{ github.sha }}
+          restore-keys: azahar-linux-
+      - name: Build
+        run: ./.ci/linux.sh
+      - name: Package
+        shell: bash
+        run: |
+          set -e
+          ls -l build/bundle
+          name=azahar-linux-appimage-$AZAHAR_TAG-rp
+          mkdir "$name"
+          mv build/bundle/*.AppImage "$name/azahar.AppImage"
+          cp "$NOTICE_NAME" LICENSE.txt "$name/"
+          # The AppImage keeps its run permission (Unix modes in the zip)
+          if command -v zip > /dev/null; then zip -9 -r "$name.zip" "$name"
+          elif command -v python3 > /dev/null; then python3 -m zipfile -c "$name.zip" "$name"
+          else cmake -E tar cf "$name.zip" --format=zip "$name"; fi
+          sha256sum "$name.zip"; stat -c '%s bytes' "$name.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: azahar-linux-appimage-${{ env.AZAHAR_TAG }}-rp
+          path: azahar-linux-appimage-${{ env.AZAHAR_TAG }}-rp.zip
+          compression-level: 0
+
+  macos:
+    name: Azahar (macOS arm64 and x86_64)
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      OS: macos
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: azahar-emu/azahar
+          ref: ${{ env.AZAHAR_TAG }}
+          submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$AZAHAR_PATCH"
+      - name: Write the build notice
+        run: printf '%s' "$NOTICE" > "$NOTICE_NAME"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: azahar-macos-${{ github.sha }}
+          restore-keys: azahar-macos-
+      - name: Install tools
+        run: brew install ccache ninja spirv-tools
+      - name: Install Conan
+        uses: conan-io/setup-conan@v1
+      - name: Build FFmpeg
+        run: conan install
+               --output-folder=$HOME/conan
+               --generator=CMakeToolchain
+               --build=missing
+               -s os.version=13.4
+               -o "*:shared=True"
+               -o "*:with_libfdk_aac=False"
+               --requires=ffmpeg/7.1.5
+               -c "ffmpeg/*:tools.build:sharedlinkflags+=['-Wl,-flat_namespace']"
+               -c "ffmpeg/*:tools.build:exelinkflags+=['-Wl,-flat_namespace']"
+      - name: Build (arm64)
+        run: BUILD_ARCH=arm64 ./.ci/macos.sh
+      - name: Build (x86_64)
+        run: BUILD_ARCH=x86_64 ./.ci/macos.sh
+      - name: Package, one per processor as Azahar does
+        run: |
+          set -e
+          for arch in arm64 x86_64; do
+            name=azahar-macos-$arch-$AZAHAR_TAG-rp
+            mkdir "$name"
+            cp -a "build/$arch/bundle/Azahar.app" "$name/"
+            codesign --deep -fs - "$name/Azahar.app"
+            lipo -archs "$name/Azahar.app/Contents/MacOS/azahar"
+            cp "$NOTICE_NAME" LICENSE.txt "$name/"
+            zip -r -y "$name.zip" "$name"
+            shasum -a 256 "$name.zip"; stat -f '%z bytes' "$name.zip"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: azahar-macos-${{ env.AZAHAR_TAG }}-rp
+          path: azahar-macos-*-rp.zip
+          compression-level: 0
+
+  windows:
+    name: Azahar (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      OS: windows
+      TARGET: msvc
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg_cache,readwrite
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: azahar-emu/azahar
+          ref: ${{ env.AZAHAR_TAG }}
+          submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$AZAHAR_PATCH"
+      - name: Write the build notice
+        run: printf '%s' "$NOTICE" > "$NOTICE_NAME"
+      - name: Restore the build caches
+        id: caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.CCACHE_DIR }}
+            ${{ github.workspace }}/vcpkg_cache
+          key: azahar-windows-${{ github.run_id }}
+          restore-keys: azahar-windows-
+      - name: Set up MSVC
+        uses: azahar-emu/msvc-dev-cmd@v1
+      - name: Install tools
+        run: choco install ccache ninja ptime wget
+      - name: Check out vcpkg for FFmpeg 7.1.2, as Azahar does
+        shell: pwsh
+        run: |
+          cd C:\vcpkg
+          git checkout 5087d22fd76fe1844ca492866055dea3c34e7f52
+          git fetch --depth 1 origin 74f5ea45ca78988784b810ad9bbb148ea7ff76d8
+          git checkout FETCH_HEAD -- ports/dav1d
+          (Get-Content ports\x264\portfile.cmake) -replace 'GITLAB_URL https://code.videolan.org/', 'GITLAB_URL https://code.videolan.org' | Set-Content ports\x264\portfile.cmake
+          .\bootstrap-vcpkg.bat -disableMetrics
+      - name: Build FFmpeg
+        run: vcpkg install
+          ffmpeg[avcodec,avfilter,avformat,swresample,aom,dav1d,mp3lame,opus,snappy,soxr,theora,vorbis,vpx,vulkan,x264,x265]:x64-windows-release
+      - name: Install the Vulkan SDK
+        run: |
+          wget https://sdk.lunarg.com/sdk/download/1.4.304.1/windows/VulkanSDK-1.4.304.1-Installer.exe -O D:/a/_temp/vulkan.exe
+          D:/a/_temp/vulkan.exe --accept-licenses --default-answer --confirm-command install
+      - name: Disable line ending translation
+        run: git config --global core.autocrlf input
+      - name: Build
+        run: ./.ci/win-msvc.sh
+      - name: Save the build caches
+        if: always() && steps.caches.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.CCACHE_DIR }}
+            ${{ github.workspace }}/vcpkg_cache
+          key: azahar-windows-${{ github.run_id }}
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "azahar-windows-msvc-$env:AZAHAR_TAG-rp"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item -Recurse build\bundle\* $name
+          Copy-Item $env:NOTICE_NAME, LICENSE.txt $name
+          Get-ChildItem $name | Select-Object -First 20 Name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          Get-FileHash "$name.zip" -Algorithm SHA256 | Format-List
+          (Get-Item "$name.zip").Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: azahar-windows-msvc-${{ env.AZAHAR_TAG }}-rp
+          path: azahar-windows-msvc-${{ env.AZAHAR_TAG }}-rp.zip
+          compression-level: 0
+
+  publish:
+    name: Publish the builds
+    # Only when asked for by hand. A prerelease: Retro Pocket's update check and Patch Notes page skip
+    # those, and its own releases' v tags (build.yml) never collide with these.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: azahar-*-rp
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$TAG" in
+            v*) echo "::error::Tags starting with v are Retro Pocket's own releases"; exit 1 ;;
+          esac
+          ls -l azahar-*.zip
+          test "$(ls azahar-*.zip | wc -l)" = 4
+          sha256sum azahar-*.zip | tee SHA256SUMS
+          {
+            echo "Retro Pocket's own builds of Azahar 2127.0.1, for its online rooms. Retro Pocket installs them by itself: there's nothing here to download by hand."
+            echo
+            echo "Each is Azahar 2127.0.1 built from its official source ([2127.0.1](https://github.com/azahar-emu/azahar/tree/$AZAHAR_TAG)) with one change, [tools/patches/azahar-2127.0.1.patch]($SOURCE/tools/patches/azahar-2127.0.1.patch): started by Retro Pocket for an online room, it hosts or joins the room by itself. Started any other way, it works as Azahar 2127.0.1 does. How they were built: [.github/workflows/azahar.yml]($SOURCE/.github/workflows/azahar.yml), [this run]($RUN)."
+            echo
+            echo "Azahar is free software under the GNU General Public License, version 2 or later. Each package holds the license text Azahar comes with (LICENSE.txt) and RETRO-POCKET-BUILD.txt, which says what it is."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" azahar-*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Azahar 2127.0.1 for Retro Pocket ($TAG)" --notes-file notes.md
+          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
