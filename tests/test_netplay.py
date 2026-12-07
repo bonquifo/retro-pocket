@@ -1,4 +1,5 @@
 """Online play: rooms (lobby.py) and the game sessions (netplay.py), on this computer."""
+import errno
 import http.client
 import socket
 import struct
@@ -334,6 +335,54 @@ class TestRoom(unittest.TestCase):
             left.leave()
             time.sleep(1.5)
         self.assertEqual(left.error, '')
+
+    def test_a_mac_not_allowed_on_its_network_waits_then_says_where_to_allow_it(self):
+        """macOS refuses ("No route to host") until Retro Pocket may reach the home network: joining a
+        room there keeps trying while the Mac asks, then says where the setting is."""
+        refused = OSError(errno.EHOSTUNREACH, 'No route to host')
+        tries = []
+
+        def connect(address, key, timeout):
+            tries.append(address)
+            raise refused
+        with mock.patch.object(lobby, 'CONNECT_RETRY_FOR', 0.1), mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.05), \
+                mock.patch.object(lobby, 'LOCAL_NETWORK_WAIT', 0.6), mock.patch.object(room_crypto, 'connect', connect):
+            for on_mac, address, error in ((True, '192.168.1.20', lobby.LOCAL_NETWORK),
+                                           (False, '192.168.1.20', lobby.UNREACHABLE),
+                                           (True, '8.8.8.8', lobby.UNREACHABLE)):  # The internet isn't asked about
+                with self.subTest(on_mac=on_mac, address=address), mock.patch.object(lobby, 'ON_MAC', on_mac):
+                    tries.clear()
+                    started = time.monotonic()
+                    guest = lobby.Guest((address, 47630), 'Guest', SNES, key=room_crypto.new_room_key())
+                    self.addCleanup(guest.leave)
+                    self.assertTrue(wait_for(lambda: guest.closed, timeout=10))
+                    self.assertEqual(guest.error, error)
+                    waited = time.monotonic() - started
+                    if error == lobby.LOCAL_NETWORK:
+                        self.assertGreaterEqual(waited, 0.6)
+                        self.assertGreater(len(tries), 5)
+                    else:
+                        self.assertLess(waited, 0.5)
+
+    def test_a_mac_that_allows_its_network_while_joining_gets_in(self):
+        hub = lobby.Hub('Host', SNES, port=0, upnp=False)
+        hub.wanted_port = _free_port()
+        hub.start()
+        self.addCleanup(hub.close)
+        real, tries = room_crypto.connect, []
+
+        def connect(address, key, timeout):
+            tries.append(address)
+            if len(tries) < 4:  # The Mac's question is still up
+                raise OSError(errno.EHOSTUNREACH, 'No route to host')
+            return real(address, key, timeout=timeout)
+        with mock.patch.object(lobby, 'CONNECT_RETRY_FOR', 0.1), mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.05), \
+                mock.patch.object(lobby, 'ON_MAC', True), mock.patch.object(room_crypto, 'connect', connect):
+            guest = lobby.Guest(('127.0.0.1', hub.port), 'Guest', SNES, key=hub.key)
+            self.addCleanup(guest.leave)
+            self.assertTrue(wait_for(lambda: guest.connected or guest.closed))
+        self.assertTrue(guest.connected)
+        self.assertEqual(guest.error, '')
 
 
 class Tap:

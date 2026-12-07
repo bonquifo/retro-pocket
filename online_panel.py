@@ -114,6 +114,10 @@ def guide(mode, guest, players=2, host='the host', ours=None):
 
 
 MACOS = compat.MACOS
+# What a Mac may ask the first time (its Local Network setting, and its firewall when that's on)
+MAC_HOSTING_NOTE = ('If your Mac asks whether Retro Pocket may find devices on your network or accept incoming '
+                    'connections, choose Allow.')
+MAC_JOINING_NOTE = 'If your Mac asks whether Retro Pocket may find devices on your network, choose Allow.'
 DISCOVER_EVERY = 3.0
 SETUP_PAUSE = 1.5   # Seconds to read why Windows is about to ask, before it does
 
@@ -461,11 +465,10 @@ class OnlinePanel:
         y += 74
         status = hub.upnp_status or 'Players on your home network can join with this code.'
         checking = status.endswith('…')
-        y = app.wrapped(status, LEFT_X, y, width=LEFT_W, max_lines=3,
+        y = app.wrapped(status, LEFT_X, y, width=LEFT_W, max_lines=5,
                         color='#bac9da' if checking else '#a9ebad' if reach == 'internet' else '#f2d8a7')
         if MACOS:
-            y = app.wrapped('If your Mac asks whether Retro Pocket may accept incoming connections, choose Allow.',
-                            LEFT_X, y + 4, width=LEFT_W, max_lines=2)
+            y = app.wrapped(MAC_HOSTING_NOTE, LEFT_X, y + 4, width=LEFT_W, max_lines=3)
         state = hub.state()
         if self.mode in GUIDES:
             y = app.wrapped(guide(self.mode, False, state['players']), LEFT_X, y + 8, color='#a9ebad', width=LEFT_W,
@@ -515,6 +518,8 @@ class OnlinePanel:
 
     def draw_joining(self, y):
         self.app.text('Connecting to the room…', LEFT_X, y, width=LEFT_W)
+        if MACOS:
+            self.app.wrapped(MAC_JOINING_NOTE, LEFT_X, y + 40, width=LEFT_W, max_lines=3)
         self.app.action('Cancel', (LEFT_X, BOTTOM_Y, 130, 40), self.leave, name='online:cancel')
 
     def draw_joined(self, y):

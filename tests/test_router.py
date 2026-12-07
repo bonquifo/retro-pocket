@@ -1,4 +1,5 @@
 """Opening a room's port on the router (lobby.PortMapper): UPnP and NAT-PMP, against stand-in routers."""
+import errno
 import http.server
 import socket
 import struct
@@ -151,6 +152,37 @@ class TestNatPmp(unittest.TestCase):
             self.assertIsNone(lobby._natpmp_ask(sock, '127.0.0.2', struct.pack('!BB', 0, 0), 128, 12, tries=1))
 
 
+class TestMacLocalNetwork(unittest.TestCase):
+    """Until a Mac lets Retro Pocket reach its home network, sending there fails with "No route to host"."""
+    REFUSED = OSError(errno.EHOSTUNREACH, 'No route to host')
+
+    def test_the_router_search_notes_the_refusal_only_on_a_mac(self):
+        for on_mac in (True, False):
+            with self.subTest(on_mac=on_mac):
+                probe = mock.MagicMock()
+                probe.sendto.side_effect = self.REFUSED
+                probe.__enter__.return_value = probe
+                mapper = lobby.PortMapper()
+                with mock.patch.object(lobby, 'ON_MAC', on_mac), \
+                        mock.patch.object(lobby, 'local_address', return_value='127.0.0.1'), \
+                        mock.patch.object(lobby.socket, 'socket', return_value=probe), \
+                        mock.patch.object(lobby, 'default_gateway', return_value='192.168.1.1'):
+                    self.assertFalse(mapper.map(47630))
+                self.assertEqual(mapper.refused, on_mac)
+                probe.close.assert_called()
+
+    def test_natpmp_passes_on_only_the_refusal(self):
+        sock = mock.Mock()
+        for error, on_mac in ((self.REFUSED, True), (self.REFUSED, False), (OSError(errno.ENETDOWN, 'down'), True)):
+            sock.sendto.side_effect = error
+            with self.subTest(error=error.errno, on_mac=on_mac), mock.patch.object(lobby, 'ON_MAC', on_mac):
+                if on_mac and error is self.REFUSED:
+                    with self.assertRaises(OSError):
+                        lobby._natpmp_ask(sock, '192.168.1.1', b'\0\0', 128, 12, tries=1)
+                else:
+                    self.assertIsNone(lobby._natpmp_ask(sock, '192.168.1.1', b'\0\0', 128, 12, tries=1))
+
+
 class TestGateway(unittest.TestCase):
     def test_linux_route_table(self):
         table = ('Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n'
@@ -170,7 +202,7 @@ class TestHubStatus(unittest.TestCase):
         hub = lobby.Hub('Host', {'id': 'snes-x', 'title': 'X', 'platform': 'SNES', 'players': 2}, port=0)
         for part in (hub._wake_r, hub._wake_w, hub.selector):
             self.addCleanup(part.close)
-        hub.upnp = mock.Mock(external_ip=external_ip, external_port=50000, lease=0)
+        hub.upnp = mock.Mock(external_ip=external_ip, external_port=50000, lease=0, refused=False)
         hub.upnp.map.return_value = mapped
         hub.port = 47630
         hub._open_router()
@@ -184,6 +216,31 @@ class TestHubStatus(unittest.TestCase):
         self.assertEqual(lobby.parse_address(code)[:2], ('1.2.3.4', 50000))  # The router's outside port
         self.assertIn("internet connection doesn't let others in", self.status(True, None).upnp_status)
         self.assertIn("router didn't let others in", self.status(False, None).upnp_status)
+
+    def test_a_mac_asking_about_its_network_is_waited_for(self):
+        hub = self.status(False, None)
+        answers = iter([False, False, True])
+
+        def map_port(port, protocol):
+            ok = next(answers)
+            hub.upnp.refused = not ok
+            return ok
+        hub.upnp = mock.Mock(external_ip='1.2.3.4', external_port=50000, lease=0, refused=True)
+        hub.upnp.map.side_effect = map_port
+        with mock.patch.object(lobby, 'ROUTER_RETRY_EVERY', 0.01):
+            hub._open_router()
+        self.assertEqual(hub.upnp.map.call_count, 3)
+        self.assertIn('Friends anywhere', hub.upnp_status)
+
+    def test_a_mac_that_never_allows_it_says_where_the_setting_is(self):
+        hub = self.status(False, None)
+        hub.upnp = mock.Mock(external_ip=None, external_port=None, lease=0, refused=True)
+        hub.upnp.map.return_value = False
+        with mock.patch.object(lobby, 'ROUTER_RETRY_EVERY', 0.01), mock.patch.object(lobby, 'LOCAL_NETWORK_WAIT', 0.1):
+            hub._open_router()
+        self.assertGreater(hub.upnp.map.call_count, 2)
+        self.assertIn('Local Network', hub.upnp_status)
+        self.assertIn('Only players on your home network', hub.upnp_status)
 
     def test_the_port_range_matches_the_firewall_rules(self):
         import netguard

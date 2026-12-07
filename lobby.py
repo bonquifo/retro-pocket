@@ -43,6 +43,7 @@ within seconds, game connections also need the game's random token, and
 tunnels only reach the host's own emulator port.
 """
 from collections import deque
+import errno
 import ipaddress
 import json
 import platform
@@ -90,12 +91,25 @@ TIMEOUT = 20.0
 HANDSHAKE_TIMEOUT = 10.0       # To prove it knows the room's key
 PENDING_PER_ADDRESS = 8        # Connections from one address still doing that (a whole room behind one router)
 WFC_PLAYERS = 4                # Mario Kart DS and Brawl play four at a time online
+# A Mac asks once whether Retro Pocket may reach devices on its home network (System Settings → Privacy
+# & Security → Local Network). Until that's allowed, reaching one fails at once with "No route to host";
+# connections coming in from the network are let through anyway.
+ON_MAC = sys.platform == 'darwin'
+LOCAL_NETWORK_WAIT = 30.0      # Joining, or asking the router to let friends in, keeps trying while the Mac asks
+ROUTER_RETRY_EVERY = 2.0
 
 
 def processor():
     """This computer's kind of processor, as a room compares them: 'arm64', 'x86_64' or what Python says."""
     machine = platform.machine().lower()
     return {'aarch64': 'arm64', 'amd64': 'x86_64', 'x64': 'x86_64'}.get(machine, machine)
+
+
+def local_network_refused(error, address=None):
+    """True when a Mac's Local Network setting (not answered yet, or turned off) may have stopped ``error``:
+    "No route to host" on a Mac, on the way to ``address`` on a home network if given."""
+    return (ON_MAC and isinstance(error, OSError) and error.errno == errno.EHOSTUNREACH
+            and (address is None or _nearby(address)))
 
 
 def online_mode(game):
@@ -325,6 +339,7 @@ class PortMapper:
         self.external_ip = None     # The router's internet address, if it is one
         self.external_port = None   # The port friends connect to (the room's own unless that was taken)
         self.lease = 0              # Seconds a mapping lasts (0: until removed)
+        self.refused = False        # A Mac's Local Network setting stopped the last try (local_network_refused)
 
     def find(self, timeout=2.5):
         search = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
@@ -349,7 +364,8 @@ class PortMapper:
                 for line in data.decode('latin-1').split('\r\n'):
                     if line.lower().startswith('location:'):
                         locations.append(line.split(':', 1)[1].strip())
-        except OSError:
+        except OSError as exc:
+            self.refused = self.refused or local_network_refused(exc)
             return False
         finally:
             probe.close()
@@ -373,6 +389,7 @@ class PortMapper:
 
     def map(self, port, protocol='TCP', internal_ip=None):
         """Forward ``port`` on this computer from the router's internet side. True if the router agreed."""
+        self.refused = False
         if self._upnp(port, protocol, internal_ip or local_address()):
             self.method = 'upnp'
         elif self._natpmp(port, protocol):
@@ -438,13 +455,17 @@ class PortMapper:
         if gateway is None:
             return False
         opcode = 2 if protocol == 'TCP' else 1
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            address = _natpmp_ask(sock, gateway, struct.pack('!BB', 0, 0), 128, 12)
-            if address is None:
-                return False
-            answer = _natpmp_ask(sock, gateway, struct.pack('!BBHHHI', 0, opcode, 0, port,
-                                                            self.external_port or port, lifetime),
-                                 128 + opcode, 16)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                address = _natpmp_ask(sock, gateway, struct.pack('!BB', 0, 0), 128, 12)
+                if address is None:
+                    return False
+                answer = _natpmp_ask(sock, gateway, struct.pack('!BBHHHI', 0, opcode, 0, port,
+                                                                self.external_port or port, lifetime),
+                                     128 + opcode, 16)
+        except OSError as exc:  # The Mac's Local Network setting (the one error _natpmp_ask passes on)
+            self.refused = self.refused or local_network_refused(exc)
+            return False
         if answer is None:
             return False
         internal, external, granted = struct.unpack('!HHI', answer[8:16])
@@ -475,7 +496,8 @@ class PortMapper:
 
 
 def _natpmp_ask(sock, gateway, request, opcode, size, tries=3):
-    """A NAT-PMP answer (``size`` bytes, result 0) from ``gateway``, or None. Waits 0.25 s, then twice as long."""
+    """A NAT-PMP answer (``size`` bytes, result 0) from ``gateway``, or None. Waits 0.25 s, then twice as long.
+    Raises the OSError of a Mac's Local Network setting (local_network_refused), which trying again won't change."""
     wait = 0.25
     for _ in range(tries):
         try:
@@ -488,7 +510,9 @@ def _natpmp_ask(sock, gateway, request, opcode, size, tries=3):
                     return data if struct.unpack('!H', data[2:4])[0] == 0 else None
         except socket.timeout:
             wait *= 2
-        except OSError:
+        except OSError as exc:
+            if local_network_refused(exc):
+                raise
             return None
     return None
 
@@ -661,12 +685,21 @@ class Hub:
 
     def _open_router(self):
         ok = self.upnp.map(self.port, 'TCP')
+        deadline = time.monotonic() + LOCAL_NETWORK_WAIT
+        while not ok and self.upnp.refused and not self.closed and time.monotonic() < deadline:
+            time.sleep(ROUTER_RETRY_EVERY)  # The Mac is likely asking whether Retro Pocket may reach its network
+            ok = self.upnp.map(self.port, 'TCP')
         with self.lock:
             if ok and self.upnp.external_ip:
                 self.upnp_status = 'Friends anywhere can join with this code.'
             elif ok:
                 self.upnp_status = ("Only players on your home network can join: your internet connection "
                                     "doesn't let others in. Someone else can host instead.")
+            elif self.upnp.refused:
+                self.upnp_status = ("Only players on your home network can join: your Mac didn't let Retro Pocket "
+                                    "talk to your router. To let friends anywhere join, turn on Retro Pocket in "
+                                    "System Settings → Privacy & Security → Local Network, then open the room "
+                                    "again.")
             else:
                 self.upnp_status = ("Only players on your home network can join: your router didn't let others "
                                     "in. Someone else can host instead (or turn on UPnP in the router's settings).")
@@ -1144,6 +1177,9 @@ OTHER_VERSION = ("That room is on another version of Retro Pocket. Both of you n
                  "it offers to update when the library opens.")
 WRONG_CODE = "That code doesn't open this room. Check it was copied whole, or ask the host for it again."
 LOST = 'The connection to the room was lost.'
+LOCAL_NETWORK = ("Couldn't reach the room. Your Mac needs to let Retro Pocket find devices on your network: in "
+                 "System Settings → Privacy & Security → Local Network, turn on Retro Pocket, then join again. "
+                 "If it's already on, check the code and that the room is still open.")
 ANNOUNCE_EVERY = 1.0  # melonDS forgets a listed game it hasn't heard of for 5 seconds
 CONNECT_RETRY_FOR, CONNECT_RETRY_EVERY = 8.0, 1.0  # Joining: tries after the room turned one away
 
@@ -1244,8 +1280,9 @@ class Guest:
     def _connect(self):
         """The room's connection, else None and why in ``error``. A room that turns the first try away
         (a network waking up, a busy router) gets a few more, for a few seconds; one that never answers
-        doesn't, so a wrong code says so without a longer wait."""
-        deadline = time.monotonic() + CONNECT_RETRY_FOR
+        doesn't, so a wrong code says so without a longer wait. On a Mac that hasn't let Retro Pocket reach
+        its home network yet, one there gets longer: the Mac is likely asking, and it works once allowed."""
+        started = time.monotonic()
         while True:
             try:
                 sock = room_crypto.connect(self.address, self.key, timeout=8)
@@ -1255,8 +1292,10 @@ class Guest:
             except OSError as exc:
                 if self.closed:
                     return None
-                if isinstance(exc, socket.timeout) or time.monotonic() >= deadline:
-                    self.error = UNREACHABLE
+                refused = local_network_refused(exc, self.address[0])
+                waited = time.monotonic() - started
+                if isinstance(exc, socket.timeout) or waited >= (LOCAL_NETWORK_WAIT if refused else CONNECT_RETRY_FOR):
+                    self.error = LOCAL_NETWORK if refused else UNREACHABLE
                     return None
                 time.sleep(CONNECT_RETRY_EVERY)
                 continue

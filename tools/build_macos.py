@@ -173,6 +173,9 @@ def info_plist(target: Target):
         'LSArchitecturePriority': [target.arch],
         'LSApplicationCategoryType': 'public.app-category.games',
         'NSHighResolutionCapable': True,
+        # What macOS shows when it asks whether Retro Pocket may reach the home network (rooms there)
+        'NSLocalNetworkUsageDescription': 'Retro Pocket connects to your friends when you play together on the '
+                                          'same network.',
         'NSHumanReadableCopyright': 'Retro Pocket. Emulators are their authors\' work, under their own licences.',
     })
 

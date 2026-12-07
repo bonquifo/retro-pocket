@@ -800,12 +800,14 @@ class Backend:
         if panel is None:
             return None
         import netguard
-        from online_panel import DESCRIPTIONS, MODE_LABELS, guide
+        from online_panel import DESCRIPTIONS, MAC_HOSTING_NOTE, MAC_JOINING_NOTE, MODE_LABELS, guide
         state = {
             'id': panel.game['id'], 'title': panel.game['title'], 'view': panel.view, 'mode': panel.mode,
             'modes': [{'key': m, 'label': MODE_LABELS.get(m, m)} for m in panel.modes],
             'description': DESCRIPTIONS.get(panel.mode, ''), 'wfc_note': panel.wfc_note or '',
-            'name': panel.name, 'message': panel.message, 'playing': panel.playing, 'macos': compat.MACOS,
+            'name': panel.name, 'message': panel.message, 'playing': panel.playing,
+            'mac_note': ({'hosting': MAC_HOSTING_NOTE, 'joining': MAC_JOINING_NOTE}.get(panel.view, '')
+                         if compat.MACOS else ''),
             'picked': panel.picked['name'] if panel.picked else None,
             'rooms': [{'name': room.get('name', ''), 'game': room.get('game', ''), 'wfc': room.get('mode') == 'wfc',
                        'members': room.get('members', 0), 'players': room.get('players', 2)}

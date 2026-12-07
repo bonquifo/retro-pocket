@@ -18,6 +18,7 @@ terms. A release can't be published without its part here.
 - On Windows, a friend's game no longer loses its way to the host's when the emulator has to try connecting more than once.
 - In 3DS rooms, the emulator's Host and Join windows come with the room's details filled in, as they were meant to.
 - On a Mac, each 3DS game keeps its own saves and settings, as on Windows and Linux, and uses the controls Retro Pocket sets up. Saves you already have are copied over the first time each game starts.
+- On a Mac, joining a room on your home network, or letting friends from outside it into yours, waits while the Mac asks whether Retro Pocket may find devices on your network, instead of failing at once. If that's turned off, Retro Pocket says where to turn it on, and the Mac's question now says why it's asked.
 
 ## v1.5.0: More players on the DS
 ### New

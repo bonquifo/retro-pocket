@@ -1931,7 +1931,9 @@ RPApp.start(function () {
         B.innerHTML = '<div id="olPrep"></div><p class="ol-message" id="olMsg" role="alert"></p>' +
           '<div class="ol-actions"><button type="button" class="btn-line" data-ol="cancel">Cancel</button></div>';
       } else if (o.view === "joining") {
-        B.innerHTML = '<p class="ol-desc">Connecting to the room…</p><p class="ol-message" id="olMsg" role="alert"></p>' +
+        B.innerHTML = '<p class="ol-desc">Connecting to the room…</p>' +
+          (o.mac_note ? '<p class="ol-note">' + esc(o.mac_note) + "</p>" : "") +
+          '<p class="ol-message" id="olMsg" role="alert"></p>' +
           '<div class="ol-actions"><button type="button" class="btn-line" data-ol="cancel">Cancel</button></div>';
       } else if (o.view === "hosting") {
         B.innerHTML =
@@ -1941,7 +1943,7 @@ RPApp.start(function () {
             '<div class="ol-code-row"><p class="ol-code-text" id="olCodeText"></p><button type="button" class="btn-small" data-ol="copy">' + icon("copy") + "<span>Copy</span></button></div>" +
           "</section>" +
           '<p class="ol-status" id="olStatus"></p>' +
-          (o.macos ? '<p class="ol-note">If your Mac asks whether Retro Pocket may accept incoming connections, choose Allow.</p>' : "") +
+          (o.mac_note ? '<p class="ol-note">' + esc(o.mac_note) + "</p>" : "") +
           '<p class="ol-guide" id="olGuide"></p>' +
           '<div class="ol-problem" id="olProblem" hidden></div>' +
           '<section class="ol-players" aria-labelledby="olPlayersH"><div class="ol-players-head"><h3 class="ol-sub" id="olPlayersH">Players <span class="ol-count" id="olCount"></span></h3>' +

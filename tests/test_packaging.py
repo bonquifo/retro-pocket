@@ -274,6 +274,13 @@ class MacBuildCheckTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, problem):
                     build_macos.verify(*self.build(files))
 
+    def test_the_app_explains_why_it_asks_about_the_home_network(self):
+        import plistlib
+        for arch, target in build_macos.TARGETS.items():
+            with self.subTest(arch=arch):
+                info = plistlib.loads(build_macos.info_plist(target))
+                self.assertIn('friends', info['NSLocalNetworkUsageDescription'])
+
     def test_universal_code_passes_for_both_architectures_and_intel_needs_no_signature(self):
         fat = universal((X86_64, macho(X86_64, signed=False)), (ARM64, macho(ARM64)))
         for arch in ('arm64', 'x86_64'):
