@@ -272,7 +272,7 @@ def main(argv=None):
         def box_art():
             import covers
             art = covers.BoxArt(scratch / 'covers')
-            fetched = []
+            fetched, unreached = [], []
             for source in covers.ART_SOURCES:  # One picture from each place box art comes from
                 game_id = next(g for g, entry in art.index.items() if entry['url'].startswith(source))
                 for attempt in range(3):  # GameTDB takes seconds a picture, and now and then times out
@@ -281,13 +281,20 @@ def main(argv=None):
                         break
                     except OSError as exc:
                         if attempt == 2:
-                            raise RuntimeError(f'{game_id} from {source}, three tries: {exc}') from exc
-                        time.sleep(5)
+                            if source == covers.ART_SOURCES[0]:  # Nearly every cover: it must download
+                                raise RuntimeError(f'{game_id} from {source}, three tries: {exc}') from exc
+                            # Some of GitHub's Linux machines can't reach GameTDB at all (it answers from home
+                            # in seconds). The library draws such a game's cover until the server answers.
+                            unreached.append(f'{source} not reached from here, three tries ({exc})')
+                        else:
+                            time.sleep(5)
+                else:
+                    continue
                 path = art.path({'id': game_id})
                 if path is None:
                     raise RuntimeError(f'{game_id}: the download did not match covers-index.json')
                 fetched.append(f'{game_id} ({path.stat().st_size} bytes)')
-            return ', '.join(fetched) + ' over HTTPS, digests match'
+            return '; '.join([', '.join(fetched) + ' over HTTPS, digests match', *unreached])
         checks.run('box art download', box_art)
 
     if args.run_emulators:
