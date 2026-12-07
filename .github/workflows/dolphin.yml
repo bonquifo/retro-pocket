@@ -29,7 +29,7 @@ env:
   DOLPHIN_TAG: 2609b
   DOLPHIN_PATCH: rp/tools/patches/dolphin-2609b.patch
   DISTRIBUTOR: Retro Pocket
-  # Beside the program in every package, with Dolphin's COPYING and LICENSES. Retro Pocket looks for
+  # Beside the program in every package, with Dolphin's COPYING and Licenses. Retro Pocket looks for
   # this file (compat.OUR_BUILD) to know the emulator hosts or joins by itself.
   NOTICE_NAME: RETRO-POCKET-BUILD.txt
   NOTICE: |
@@ -49,7 +49,7 @@ env:
     This build:             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
     Dolphin is free software. Most of it is under the GNU General Public
-    License, version 2 or later; COPYING and the LICENSES folder, beside
+    License, version 2 or later; COPYING and the Licenses folder, beside
     this file, say which licenses its parts come under. Dolphin comes with
     no warranty.
 
@@ -84,19 +84,21 @@ jobs:
           cmake --build --preset ninja-build-release-x64 --target dolphin-emu
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git describe --always --long --dirty
-      - name: Package, as Dolphin's own (a folder with Dolphin.exe, its Qt and Sys)
+      - name: Package, as Dolphin's own (a folder with Dolphin.exe, its Qt, Sys and Licenses)
         run: |
           $name = "dolphin-$env:DOLPHIN_TAG-rp-windows-x64"
           $binaries = 'build\release\x64\Binaries'
           Get-ChildItem $binaries -Force | Format-Table Name, Length, LinkType
           New-Item -ItemType Directory $name | Out-Null
-          # Sys and COPYING may be links to the source tree: copied for real instead
-          Get-ChildItem $binaries -Force | Where-Object { $_.Name -notin 'Sys', 'COPYING' } |
+          # Sys and COPYING may be links to the source tree: copied for real instead. Tests is empty
+          # when only Dolphin is built.
+          Get-ChildItem $binaries -Force | Where-Object { $_.Name -notin 'Sys', 'COPYING', 'Tests' } |
             Copy-Item -Destination $name -Recurse
           Copy-Item -Recurse Data\Sys "$name\Sys"
-          Copy-Item -Recurse LICENSES "$name\LICENSES"
           Copy-Item COPYING, $env:NOTICE_NAME $name
-          if (-not (Test-Path "$name\Dolphin.exe")) { throw 'No Dolphin.exe' }
+          foreach ($file in 'Dolphin.exe', 'Licenses\GPL-2.0-or-later.txt', 'Sys\GameSettings', 'QtPlugins') {
+            if (-not (Test-Path "$name\$file")) { throw "No $file" }
+          }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           Get-FileHash "$name.zip" -Algorithm SHA256 | Format-List
           (Get-Item "$name.zip").Length
@@ -150,7 +152,7 @@ jobs:
           codesign --verify --deep --strict "$name/Dolphin.app"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$name/Dolphin.app/Contents/Info.plist"
           cp "$NOTICE_NAME" COPYING "$name/"
-          cp -R LICENSES "$name/"
+          cp -R LICENSES "$name/Licenses"
           zip -r -y "$name.zip" "$name"
           shasum -a 256 "$name.zip"; stat -f '%z bytes' "$name.zip"
       - uses: actions/upload-artifact@v7
@@ -192,7 +194,7 @@ jobs:
             echo
             echo "Each is Dolphin 2609b built from its official source ([2609b](https://github.com/dolphin-emu/dolphin/tree/$DOLPHIN_TAG)) with one change, [tools/patches/dolphin-2609b.patch]($SOURCE/tools/patches/dolphin-2609b.patch): started by Retro Pocket for an online room, it hosts or joins the room's NetPlay session by itself, and the host's starts the game once everyone is in. Started any other way, it works as Dolphin 2609b does, and it plays online with Dolphin 2609b. How they were built: [.github/workflows/dolphin.yml]($SOURCE/.github/workflows/dolphin.yml), [this run]($RUN)."
             echo
-            echo "Dolphin is free software, most of it under the GNU General Public License, version 2 or later. Each package holds Dolphin's COPYING and LICENSES, which say which licenses its parts come under, and RETRO-POCKET-BUILD.txt, which says what it is."
+            echo "Dolphin is free software, most of it under the GNU General Public License, version 2 or later. Each package holds Dolphin's COPYING and Licenses, which say which licenses its parts come under, and RETRO-POCKET-BUILD.txt, which says what it is."
             echo
             echo '```'
             cat SHA256SUMS
