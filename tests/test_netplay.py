@@ -636,6 +636,33 @@ class TestTunnel(unittest.TestCase):
             self.assertIsNone(room.hub.guard())
             self.assertEqual(guard.guarded(), set())
 
+    def test_a_guests_emulator_can_try_again(self):
+        """An emulator that tries again from a new socket still gets through. On Windows, an answer to its
+        closed one makes the tunnel's next receive fail: that mustn't close the tunnel."""
+        emulator = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        emulator.bind(('127.0.0.1', 0))
+        emulator.settimeout(5)
+        self.addCleanup(emulator.close)
+        with mock.patch.dict(lobby.TUNNEL_PORTS, {'dolphin': emulator.getsockname()[1]}), \
+                mock.patch.dict(netguard.HOST_PORTS, {'dolphin': (emulator.getsockname()[1],)}):
+            room = Room(self, {'id': 'gcn-x', 'title': 'X', 'platform': 'GCN', 'players': 4})
+            room.start()
+            port = room.guests[0].open_tunnel()
+            first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            first.sendto(b'try 1', ('127.0.0.1', port))
+            data, source = emulator.recvfrom(100)
+            first.close()                       # It gave up on that try...
+            emulator.sendto(b'late', source)    # ...just as the host's emulator answered it
+            time.sleep(0.3)
+            again = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            again.settimeout(5)
+            self.addCleanup(again.close)
+            again.sendto(b'try 2', ('127.0.0.1', port))
+            data, source = emulator.recvfrom(100)
+            self.assertEqual(data, b'try 2')
+            emulator.sendto(b'welcome', source)
+            self.assertEqual(again.recvfrom(100)[0], b'welcome')
+
     def test_no_tunnel_on_the_same_computer(self):
         guest = mock.Mock(address=('127.0.0.1', 47630), port=47630, key=None)
         with mock.patch.object(netguard, 'Guard') as guard, mock.patch.dict(netguard.GUEST_PORTS, {'melonds': (netguard.MELONDS_DISCOVERY,)}):  # As on macOS

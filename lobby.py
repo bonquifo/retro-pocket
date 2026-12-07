@@ -1344,6 +1344,8 @@ class Guest:
         while not self.closed and self.tunnel is sock:
             try:
                 data, source = sock.recvfrom(65536)
+            except ConnectionResetError:
+                continue  # Windows: an answer reached a socket the emulator closed, trying again from another
             except OSError:
                 return
             connect = melonds_connect_id(data) if melonds else None
