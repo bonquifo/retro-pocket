@@ -19,7 +19,7 @@ Each file was built from this release's commit on GitHub Actions and checked bef
 
 ## Included software
 
-The Windows and macOS builds include these programs unchanged, each under its own licence, from their official releases. On Linux, `setup.sh` downloads the same libretro cores, melonDS, Azahar and Cemu.
+The Windows and macOS builds include these programs, each under its own licence, unchanged from their official releases (except ParaLLEl N64 on Intel Macs, below). On Linux, `setup.sh` downloads the same libretro cores, melonDS, Azahar and Cemu.
 
 | Program | In | Licence | Source |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ The Windows and macOS builds include these programs unchanged, each under its ow
 | gpSP libretro core | Windows, macOS | GPL 2.0 | [libretro/gpsp](https://github.com/libretro/gpsp) |
 | Mesen libretro core | Windows, macOS | GPL 3.0 | [libretro/Mesen](https://github.com/libretro/Mesen) |
 | Snes9x libretro core | Windows, macOS | Snes9x licence (non-commercial) | [libretro/snes9x](https://github.com/libretro/snes9x) |
-| ParaLLEl N64 libretro core | Windows, macOS | GPL 2.0 | [libretro/parallel-n64](https://github.com/libretro/parallel-n64) |
+| ParaLLEl N64 libretro core | Windows, macOS | GPL 2.0 | [libretro/parallel-n64](https://github.com/libretro/parallel-n64); for Intel Macs, built from [this commit](https://github.com/libretro/parallel-n64/tree/@PARALLEL_N64_COMMIT@) |
 | melonDS 1.1 | Windows, macOS | GPL 3.0 | [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) |
 | DeSmuME 0.9.13 | Windows | GPL 2.0 | [TASEmulators/desmume](https://github.com/TASEmulators/desmume) |
 | Mupen64Plus 2.6.0 | Windows | GPL 2.0 | [mupen64plus](https://github.com/mupen64plus) |
@@ -45,4 +45,4 @@ The Windows and macOS builds include these programs unchanged, each under its ow
 | certifi | macOS | MPL 2.0 | [certifi/python-certifi](https://github.com/certifi/python-certifi) |
 | Anton, Schibsted Grotesk and Azeret Mono fonts | all | SIL Open Font License 1.1 | [Google Fonts](https://fonts.google.com) (licences beside the fonts) |
 
-The one change: Azahar's macOS release packs its Qt frameworks without their symbolic links, so the build puts the standard links back (the files themselves are unchanged).
+Two changes. Azahar's macOS release packs its Qt frameworks without their symbolic links, so the build puts the standard links back (the files themselves are unchanged). And the Intel Mac app's ParaLLEl N64 is built by this release's workflow from the source linked above, unmodified, with exact floating-point maths: the libretro buildbot's Intel Mac build plays Nintendo 64 games a little differently from every other computer's, which put online games out of step.

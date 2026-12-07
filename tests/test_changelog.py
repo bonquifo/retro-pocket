@@ -76,7 +76,9 @@ class ChangelogTest(unittest.TestCase):
         self.assertNotRegex(notes, '@[A-Z_]+@')
         for package in ('pygame-ce', 'pywebview', 'pythonnet', 'pyobjc-core'):
             self.assertIn(f' {bundle.pinned(package)}', notes)
-        changes = changelog.section(changelog.CHANGELOG.read_text(encoding='utf-8'), '1.3.0')
+        import install_emulators  # The Intel Mac's ParaLLEl N64 names the source it was built from
+        self.assertIn(f'parallel-n64/tree/{install_emulators.PARALLEL_N64_COMMIT})', notes)
+        changes =changelog.section(changelog.CHANGELOG.read_text(encoding='utf-8'), '1.3.0')
         title, lists = patch_notes.parse_notes(notes)  # The page reads only the changes, not the downloads
         self.assertEqual((title, lists), patch_notes.parse_notes(changes))
         self.assertEqual(title, 'Play together online')

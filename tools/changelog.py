@@ -74,6 +74,9 @@ def release_notes(version, changelog_text, template_text):
             raise ValueError(f'.github/release-notes.md: unknown placeholder {match.group(0)}')
         return bundle.pinned(PLACEHOLDERS[match.group(1)])
     body = re.sub(r'@([A-Z]+)_VERSION@', pinned, template_text)
+    # The source the Intel Mac app's ParaLLEl N64 is built from (install_emulators.py), as its licence asks.
+    import install_emulators
+    body = body.replace('@PARALLEL_N64_COMMIT@', install_emulators.PARALLEL_N64_COMMIT)
     left = re.search(r'@[A-Z_]+@', body)
     if left:
         raise ValueError(f'.github/release-notes.md: unfilled placeholder {left.group(0)}')
