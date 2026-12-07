@@ -1,0 +1,174 @@
+diff --git a/Source/Core/DolphinQt/MainWindow.cpp b/Source/Core/DolphinQt/MainWindow.cpp
+index 688ae6f..6c9a92f 100644
+--- a/Source/Core/DolphinQt/MainWindow.cpp
++++ b/Source/Core/DolphinQt/MainWindow.cpp
+@@ -15,6 +15,7 @@
+ #include <QMimeData>
+ #include <QStackedWidget>
+ #include <QStyleHints>
++#include <QTimer>
+ #include <QVBoxLayout>
+ #include <QWindow>
+ 
+@@ -260,6 +261,7 @@ MainWindow::MainWindow(Core::System& system, std::unique_ptr<BootParameters> boo
+   InitCoreCallbacks();
+ 
+   NetPlayInit();
++  QTimer::singleShot(0, this, &MainWindow::RetroPocketNetPlay);
+ 
+ #ifdef USE_RETRO_ACHIEVEMENTS
+   AchievementManager::GetInstance().Init(reinterpret_cast<void*>(winId()));
+@@ -1764,6 +1766,60 @@ void MainWindow::NetPlayQuit()
+ #endif
+ }
+ 
++// Retro Pocket (tools/patches in its repository): in a room, Retro Pocket starts Dolphin with
++// RETRO_POCKET_NETPLAY set to host or join and the room's game in RETRO_POCKET_NETPLAY_GAME. The
++// host starts the game once RETRO_POCKET_NETPLAY_PLAYERS players are in, each with the game.
++void MainWindow::RetroPocketNetPlay()
++{
++  const QString mode = qEnvironmentVariable("RETRO_POCKET_NETPLAY");
++  if (mode != QStringLiteral("host") && mode != QStringLiteral("join"))
++    return;
++
++  // NetPlay plays a game from the game list: wait for the list to have the room's
++  const QString path = qEnvironmentVariable("RETRO_POCKET_NETPLAY_GAME");
++  const QString wanted = QFileInfo(path).canonicalFilePath();
++  const GameListModel& model = m_game_list->GetGameListModel();
++  std::shared_ptr<const UICommon::GameFile> game;
++  for (int i = 0; i < model.rowCount(QModelIndex()) && !game; i++)
++  {
++    auto file = model.GetGameFile(i);
++    if (path.isEmpty() ||
++        QFileInfo(QString::fromStdString(file->GetFilePath())).canonicalFilePath() == wanted)
++    {
++      game = std::move(file);
++    }
++  }
++  if (!game)
++  {
++    if (++m_retro_pocket_waits < 600)  // Two and a half minutes
++      QTimer::singleShot(250, this, &MainWindow::RetroPocketNetPlay);
++    return;
++  }
++
++  if (mode == QStringLiteral("host"))
++  {
++    if (NetPlayHost(*game))
++    {
++      m_netplay_dialog->RetroPocketStartWith(
++          qEnvironmentVariableIntValue("RETRO_POCKET_NETPLAY_PLAYERS"));
++    }
++    return;
++  }
++  m_retro_pocket_tries = 30;
++  RetroPocketJoin();
++}
++
++// A guest's Dolphin starts with the host's. Until the host's is up, a try that can't reach it
++// doesn't say so, and the next one follows.
++void MainWindow::RetroPocketJoin()
++{
++  m_netplay_dialog->SetRetroPocketRetrying(--m_retro_pocket_tries > 0);
++  const bool again = !NetPlayJoin() && m_netplay_dialog->RetroPocketUnreached();
++  m_netplay_dialog->SetRetroPocketRetrying(false);
++  if (again)
++    QTimer::singleShot(1000, this, &MainWindow::RetroPocketJoin);
++}
++
+ void MainWindow::UpdateScreenSaverInhibition()
+ {
+   const bool inhibit = Config::Get(Config::MAIN_DISABLE_SCREENSAVER) &&
+diff --git a/Source/Core/DolphinQt/MainWindow.h b/Source/Core/DolphinQt/MainWindow.h
+index 93490ea..88ff591 100644
+--- a/Source/Core/DolphinQt/MainWindow.h
++++ b/Source/Core/DolphinQt/MainWindow.h
+@@ -198,6 +198,10 @@ private:
+   bool NetPlayHost(const UICommon::GameFile& game);
+   void NetPlayQuit();
+ 
++  // Retro Pocket: a room's Dolphin hosts or joins the room's NetPlay by itself
++  void RetroPocketNetPlay();
++  void RetroPocketJoin();
++
+   void OnBootGameCubeIPL(DiscIO::Region region);
+   void OnImportNANDBackup();
+   void OnConnectWiiRemote(int id);
+@@ -268,6 +272,8 @@ private:
+   NetPlayDialog* m_netplay_dialog;
+   DiscordHandler* m_netplay_discord;
+   NetPlaySetupDialog* m_netplay_setup_dialog;
++  int m_retro_pocket_waits = 0;
++  int m_retro_pocket_tries = 0;
+   static constexpr int num_gc_controllers = 4;
+   std::array<GCTASInputWindow*, num_gc_controllers> m_gc_tas_input_windows{};
+   std::array<GBATASInputWindow*, num_gc_controllers> m_gba_tas_input_windows{};
+diff --git a/Source/Core/DolphinQt/NetPlay/NetPlayDialog.cpp b/Source/Core/DolphinQt/NetPlay/NetPlayDialog.cpp
+index c4ebae4..1cb5634 100644
+--- a/Source/Core/DolphinQt/NetPlay/NetPlayDialog.cpp
++++ b/Source/Core/DolphinQt/NetPlay/NetPlayDialog.cpp
+@@ -21,6 +21,7 @@
+ #include <QSplitter>
+ #include <QTableWidget>
+ #include <QTextBrowser>
++#include <QTimer>
+ 
+ #include <algorithm>
+ #include <utility>
+@@ -688,6 +689,13 @@ void NetPlayDialog::UpdateGUI()
+   if (!server)
+     return;
+ 
++  if (m_retro_pocket_players > 0 && m_player_count >= m_retro_pocket_players &&
++      client->DoAllPlayersHaveGame())
++  {
++    m_retro_pocket_players = 0;
++    QTimer::singleShot(0, this, &NetPlayDialog::OnStart);
++  }
++
+   const bool is_local_ip_selected = m_room_box->currentIndex() > (m_use_traversal ? 1 : 0);
+   if (is_local_ip_selected)
+   {
+@@ -972,6 +980,11 @@ void NetPlayDialog::OnConnectionLost()
+ 
+ void NetPlayDialog::OnConnectionError(const std::string& message)
+ {
++  if (m_retro_pocket_retrying && message == "Could not communicate with host.")
++  {
++    m_retro_pocket_unreached = true;
++    return;
++  }
+   QueueOnObject(this, [this, message] {
+     ModalMessageBox::critical(this, tr("Error"),
+                               tr("Failed to connect to server: %1").arg(tr(message.c_str())));
+diff --git a/Source/Core/DolphinQt/NetPlay/NetPlayDialog.h b/Source/Core/DolphinQt/NetPlay/NetPlayDialog.h
+index 54cc111..640023d 100644
+--- a/Source/Core/DolphinQt/NetPlay/NetPlayDialog.h
++++ b/Source/Core/DolphinQt/NetPlay/NetPlayDialog.h
+@@ -99,6 +99,16 @@ public:
+ 
+   void SetHostWiiSyncData(std::vector<u64> titles, std::string redirect_folder) override;
+ 
++  // Retro Pocket: the host starts the game once this many players are in, each with the game
++  void RetroPocketStartWith(int players) { m_retro_pocket_players = players; }
++  // Retro Pocket: a guest trying again until the host is up doesn't show that it can't reach it
++  void SetRetroPocketRetrying(bool retrying)
++  {
++    m_retro_pocket_retrying = retrying;
++    m_retro_pocket_unreached = false;
++  }
++  bool RetroPocketUnreached() const { return m_retro_pocket_unreached; }
++
+ signals:
+   void Stop();
+ 
+@@ -179,6 +189,9 @@ private:
+   int m_player_count = 0;
+   int m_old_player_count = 0;
+   bool m_host_input_authority = false;
++  int m_retro_pocket_players = 0;
++  bool m_retro_pocket_retrying = false;
++  bool m_retro_pocket_unreached = false;
+ 
+   StartGameCallback m_start_game_callback;
+ };

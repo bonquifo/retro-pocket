@@ -1,0 +1,203 @@
+name: Dolphin build
+
+# Retro Pocket's own build of Dolphin, which its GameCube and Wii rooms start on Windows and macOS:
+# Dolphin's official source at its 2609b tag plus Retro Pocket's patch (tools/patches/dolphin-2609b.patch),
+# built the way Dolphin's own instructions say (its CMake presets on Windows, BuildMacOSUniversalBinary.py
+# on macOS, with the Qt its 2609b releases ship). The patch lets a room's players skip Dolphin's NetPlay
+# window: Retro Pocket tells it to host or join, and the host's starts the game once everyone is in
+# (README: "Our builds of the emulators"). The patch is applied without a commit, so the build keeps
+# 2609b's commit and plays online with Dolphin 2609b; its version reads "2609b-dirty", and its About box
+# names Retro Pocket as its distributor. tools/install_emulators.py pins what Retro Pocket installs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the builds as a prerelease with this tag, such as dolphin-2609b-rp1 (empty: only build)'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'tools/patches/dolphin-*'
+      - '.github/workflows/dolphin.yml'
+
+permissions:
+  contents: read
+
+env:
+  DOLPHIN_TAG: 2609b
+  DOLPHIN_PATCH: rp/tools/patches/dolphin-2609b.patch
+  DISTRIBUTOR: Retro Pocket
+  # Beside the program in every package, with Dolphin's COPYING and LICENSES. Retro Pocket looks for
+  # this file (compat.OUR_BUILD) to know the emulator hosts or joins by itself.
+  NOTICE_NAME: RETRO-POCKET-BUILD.txt
+  NOTICE: |
+    Dolphin 2609b, built by Retro Pocket
+
+    This is Dolphin 2609b built from its official source with one change:
+    when Retro Pocket starts it for an online room, it hosts or joins the
+    room's NetPlay session by itself, and the host's starts the game once
+    everyone is in, so nobody needs its NetPlay window. Started any other
+    way, it works as Dolphin 2609b does. Its version reads 2609b-dirty
+    because the change is applied to 2609b's source; it plays online with
+    Dolphin 2609b.
+
+    Dolphin's source:       https://github.com/dolphin-emu/dolphin/tree/2609b
+    Retro Pocket's change:  ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/tools/patches/dolphin-2609b.patch
+    How it was built:       ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/dolphin.yml
+    This build:             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    Dolphin is free software. Most of it is under the GNU General Public
+    License, version 2 or later; COPYING and the LICENSES folder, beside
+    this file, say which licenses its parts come under. Dolphin comes with
+    no warranty.
+
+jobs:
+  windows:
+    name: Dolphin (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v7
+        with:
+          repository: dolphin-emu/dolphin
+          ref: ${{ env.DOLPHIN_TAG }}
+          submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose $env:DOLPHIN_PATCH
+      - name: Write the build notice
+        shell: bash
+        run: printf '%s' "$NOTICE" > "$NOTICE_NAME"
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build
+        run: |
+          cmake --preset ninja-release-x64 "-DDISTRIBUTOR=$env:DISTRIBUTOR" -DENABLE_AUTOUPDATE=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset ninja-build-release-x64 --target dolphin-emu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git describe --always --long --dirty
+      - name: Package, as Dolphin's own (a folder with Dolphin.exe, its Qt and Sys)
+        run: |
+          $name = "dolphin-$env:DOLPHIN_TAG-rp-windows-x64"
+          $binaries = 'build\release\x64\Binaries'
+          Get-ChildItem $binaries -Force | Format-Table Name, Length, LinkType
+          New-Item -ItemType Directory $name | Out-Null
+          # Sys and COPYING may be links to the source tree: copied for real instead
+          Get-ChildItem $binaries -Force | Where-Object { $_.Name -notin 'Sys', 'COPYING' } |
+            Copy-Item -Destination $name -Recurse
+          Copy-Item -Recurse Data\Sys "$name\Sys"
+          Copy-Item -Recurse LICENSES "$name\LICENSES"
+          Copy-Item COPYING, $env:NOTICE_NAME $name
+          if (-not (Test-Path "$name\Dolphin.exe")) { throw 'No Dolphin.exe' }
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          Get-FileHash "$name.zip" -Algorithm SHA256 | Format-List
+          (Get-Item "$name.zip").Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dolphin-${{ env.DOLPHIN_TAG }}-rp-windows-x64
+          path: dolphin-${{ env.DOLPHIN_TAG }}-rp-windows-x64.zip
+          compression-level: 0
+
+  macos:
+    name: Dolphin (macOS universal)
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: dolphin-emu/dolphin
+          ref: ${{ env.DOLPHIN_TAG }}
+          submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          path: rp
+          sparse-checkout: tools/patches
+      - name: Apply Retro Pocket's patch
+        run: git apply --verbose "$DOLPHIN_PATCH"
+      - name: Write the build notice
+        run: printf '%s' "$NOTICE" > "$NOTICE_NAME"
+      - name: Install Qt 6.4.3, as Dolphin's 2609b release ships (universal; macOS 11 or later)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.4.3'
+          host: mac
+          target: desktop
+          arch: clang_64
+      - name: Install tools
+        run: brew install ninja
+      - name: Build, one per processor, merged
+        run: |
+          mkdir build
+          cd build
+          python3 ../BuildMacOSUniversalBinary.py -G Ninja --no-autoupdate --distributor "$DISTRIBUTOR" \
+            --arm64_qt5_path "$QT_ROOT_DIR" --x86_64_qt5_path "$QT_ROOT_DIR"
+          git describe --always --long --dirty
+      - name: Package, as Dolphin's own (Dolphin.app)
+        run: |
+          set -e
+          name=dolphin-$DOLPHIN_TAG-rp-macos-universal
+          mkdir "$name"
+          cp -a build/universal/Dolphin.app "$name/"
+          lipo -archs "$name/Dolphin.app/Contents/MacOS/Dolphin"
+          codesign --verify --deep --strict "$name/Dolphin.app"
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$name/Dolphin.app/Contents/Info.plist"
+          cp "$NOTICE_NAME" COPYING "$name/"
+          cp -R LICENSES "$name/"
+          zip -r -y "$name.zip" "$name"
+          shasum -a 256 "$name.zip"; stat -f '%z bytes' "$name.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dolphin-${{ env.DOLPHIN_TAG }}-rp-macos-universal
+          path: dolphin-${{ env.DOLPHIN_TAG }}-rp-macos-universal.zip
+          compression-level: 0
+
+  publish:
+    name: Publish the builds
+    # Only when asked for by hand. A prerelease: Retro Pocket's update check and Patch Notes page skip
+    # those, and its own releases' v tags (build.yml) never collide with these.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dolphin-*-rp-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$TAG" in
+            v*) echo "::error::Tags starting with v are Retro Pocket's own releases"; exit 1 ;;
+          esac
+          ls -l dolphin-*.zip
+          test "$(ls dolphin-*.zip | wc -l)" = 2
+          sha256sum dolphin-*.zip | tee SHA256SUMS
+          {
+            echo "Retro Pocket's own builds of Dolphin 2609b, for its online rooms on Windows and macOS. Retro Pocket installs them by itself: there's nothing here to download by hand."
+            echo
+            echo "Each is Dolphin 2609b built from its official source ([2609b](https://github.com/dolphin-emu/dolphin/tree/$DOLPHIN_TAG)) with one change, [tools/patches/dolphin-2609b.patch]($SOURCE/tools/patches/dolphin-2609b.patch): started by Retro Pocket for an online room, it hosts or joins the room's NetPlay session by itself, and the host's starts the game once everyone is in. Started any other way, it works as Dolphin 2609b does, and it plays online with Dolphin 2609b. How they were built: [.github/workflows/dolphin.yml]($SOURCE/.github/workflows/dolphin.yml), [this run]($RUN)."
+            echo
+            echo "Dolphin is free software, most of it under the GNU General Public License, version 2 or later. Each package holds Dolphin's COPYING and LICENSES, which say which licenses its parts come under, and RETRO-POCKET-BUILD.txt, which says what it is."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" dolphin-*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Dolphin 2609b for Retro Pocket ($TAG)" --notes-file notes.md
+          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
