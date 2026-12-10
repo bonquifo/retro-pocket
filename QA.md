@@ -343,3 +343,27 @@ The owner asked to take the emulator clicks out of online rooms, with Retro Pock
 | Test set-up note | A game file that is a link isn't listed: the library never follows links, on purpose. Tests copy the game instead. |
 | Test machines | The MacBook sleeps while idle even with SSH sessions open, which froze one run; the test scripts now keep it awake while a room runs. |
 | Tests | 459 pass (16 skipped), pyflakes clean; all four CI builds pass (run 47857325255; its Apple Silicon job got no machine the first time and passed when run again). |
+
+## Friends in other homes, simulated (2026-12-09)
+
+The owner asked to test online play as if every computer were in a different home. The Ubuntu server held a small simulated internet: separate network spaces for each home, each with its own router that shares one internet address among the home's computers (NAT), on a network of internet addresses of its own. Most routers answered UPnP (miniupnpd, installed with the owner's agreement and removed from the start-up list). One router had no UPnP. One home was behind a provider that shares one address between many homes (carrier-grade NAT). Delay, jitter and loss were added per home (`tc netem`).
+
+- Two players were in one home on the server.
+- The MacBook Pro joined a home of its own: an extra address, routes to the simulated internet through that home's router, and a packet-filter rule so its UPnP questions reached only that router. All of this was undone afterwards.
+- The Intel Mac and this PC can't change their routes without an administrator. They reached the simulated internet through a forwarded port on the server, each as a home of its own, so they only joined.
+
+The CI builds of 77c0b36 ran beside the checkout's room code. Smash 64, Pokémon X and Pokémon Platinum were copied to temporary folders and deleted afterwards. Nothing on this PC used the graphics card: its Smash 64 seat ran Retro Pocket's own player, which draws N64 frames in software, and its DS and GameCube seats were stand-ins.
+
+| Check | Result |
+| --- | --- |
+| Smash 64, four homes | Ubuntu hosting: its router opened the room's port by UPnP and the room said "Friends anywhere can join with this code". The host saw each member coming from their own home's internet address, and every check was the same. MacBook hosting, 60 s with 10–18 ms each way to every home: pings 56–76 ms, 11 of 11 checks the same. Afterwards the router's port was closed. |
+| A slow line | This PC's home at 60 ms ±10 and 1% loss: 148 ms ping, 56 fps, in step. At 100 ms ±20 and 3% loss: 227 ms ping, and every seat slowed to 33 fps but stayed in step. Found, not changed: nobody is told why the game is slow. Input delay stops at 10 frames, and "Waiting for …" only shows after a full second's stall. |
+| A line cut mid-game | This PC's home lost every packet for 30 s. The others waited, then read "Win left; their side stands still" and played to the end in step. This PC read "Offline: the connection to the host was lost." Found, not changed: there is no way back into a running game. |
+| 3DS, real Azahar | The MacBook hosted Pokémon X and an Ubuntu player in another home joined (Azahar's own log: "Joined"; its window: "Connected", full speed). Then the reverse, with the same traffic each way. |
+| DS, real melonDS | The MacBook hosted Pokémon Platinum and an Ubuntu player joined: matching packet counts each way. |
+| Rooms relayed by the hub | DS stand-ins (Mario Kart DS) in four homes: 30 of 30, and 1,200 of 1,200 under load, from every guest, with 47–71 ms round trips. GameCube stand-ins, Ubuntu and this PC: 1,199 of 1,199 at 47 ms. |
+| A router without UPnP | The host read "your router didn't let others in … (or turn on UPnP …)". Friends trying the code read "Couldn't reach the room …" after 8–11 s. As intended. |
+| Found and fixed: a shared internet address | Behind carrier-grade NAT, the home's router turned down the request (miniupnpd since 2.2 does when its own internet address is a shared one) and said its address was 100.64.0.2. The room told the host to turn on UPnP, which was already on. Now, when the router turns the request down and has no internet address of its own, the room reads "Only players on your home network can join: your internet connection doesn't let others in. Someone else can host instead." Checked again in the simulation: that message, in 0.1 s. |
+| Found and fixed: a friend in the host's home | The second player in the host's home pasted the code. Most routers, the simulated one included, don't lead a computer back in through their own internet address, so after 8.1 s they read "Couldn't reach the room". Now, when a code's internet address doesn't answer, the guest tries the rooms on its own network, the one on the code's port first. Only the right room lets it in (the room's key is in the code). Checked again: that player joined after 9.3 s, while the MacBook, outside the home, joined the same room in 0.2 s. |
+| Not tested | Real emulators on this PC (none are run here), and hosting from the Intel Mac or this PC inside a simulated home. |
+| Tests | 462 pass (16 skipped), pyflakes clean. |

@@ -346,7 +346,8 @@ class TestRoom(unittest.TestCase):
             tries.append(address)
             raise refused
         with mock.patch.object(lobby, 'CONNECT_RETRY_FOR', 0.1), mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.05), \
-                mock.patch.object(lobby, 'LOCAL_NETWORK_WAIT', 0.6), mock.patch.object(room_crypto, 'connect', connect):
+                mock.patch.object(lobby, 'LOCAL_NETWORK_WAIT', 0.6), mock.patch.object(room_crypto, 'connect', connect), \
+                mock.patch.object(lobby, 'discover', return_value=[]) as nearby:
             for on_mac, address, error in ((True, '192.168.1.20', lobby.LOCAL_NETWORK),
                                            (False, '192.168.1.20', lobby.UNREACHABLE),
                                            (True, '8.8.8.8', lobby.UNREACHABLE)):  # The internet isn't asked about
@@ -363,6 +364,37 @@ class TestRoom(unittest.TestCase):
                         self.assertGreater(len(tries), 5)
                     else:
                         self.assertLess(waited, 0.5)
+        self.assertEqual(nearby.call_count, 1)  # Only for the internet address: is the room in this home?
+
+    def test_someone_in_the_hosts_home_gets_in_with_the_internet_code(self):
+        """Many home routers don't lead their own internet address back to the computers behind them: someone
+        in the host's home who pastes the code joins the room on their network instead, and the right one."""
+        hub = lobby.Hub('Host', SNES, port=0, upnp=False)
+        hub.wanted_port = _free_port()
+        hub.start()
+        self.addCleanup(hub.close)
+        decoy = lobby.Hub('Neighbour', SNES, port=0, upnp=False)  # Another room on the same network
+        decoy.wanted_port = _free_port()
+        decoy.start()
+        self.addCleanup(decoy.close)
+        real, tries = room_crypto.connect, []
+
+        def connect(address, key, timeout):
+            tries.append(address)
+            if address[0] == '192.88.99.11':  # The router's internet address, from inside: nothing answers
+                raise ConnectionRefusedError(errno.ECONNREFUSED, 'Connection refused')
+            return real(address, key, timeout=timeout)
+        rooms = [{'name': name, 'address': '127.0.0.1', 'port': port, 'game': 'X', 'mode': 'lockstep',
+                  'players': 2, 'members': 1} for name, port in (('Neighbour', decoy.port), ('Host', hub.port))]
+        with mock.patch.object(lobby, 'CONNECT_RETRY_FOR', 0.1), mock.patch.object(lobby, 'CONNECT_RETRY_EVERY', 0.05), \
+                mock.patch.object(room_crypto, 'connect', connect), mock.patch.object(lobby, 'discover', return_value=rooms):
+            guest = lobby.Guest(('192.88.99.11', hub.port), 'Sibling', SNES, key=hub.key)
+            self.addCleanup(guest.leave)
+            self.assertTrue(wait_for(lambda: guest.connected or guest.closed, timeout=10))
+        self.assertTrue(guest.connected, guest.error)
+        self.assertEqual(tries[-1], ('127.0.0.1', hub.port))  # The room on the code's port, not the other one
+        self.assertEqual((guest.address, guest.port), (('127.0.0.1', hub.port), hub.port))  # Its game goes there too
+        self.assertIn('Sibling', [m['name'] for m in hub.state()['members']])
 
     def test_a_mac_that_allows_its_network_while_joining_gets_in(self):
         hub = lobby.Hub('Host', SNES, port=0, upnp=False)

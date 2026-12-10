@@ -20,6 +20,8 @@ terms. A release can't be published without its part here.
 - On a Mac, each 3DS game keeps its own saves and settings, as on Windows and Linux, and uses the controls Retro Pocket sets up. Saves you already have are copied over the first time each game starts.
 - On a Mac, 3DS games start straight away, without first showing a warning that another program started the emulator.
 - On a Mac, joining a room on your home network, or letting friends from outside it into yours, waits while the Mac asks whether Retro Pocket may find devices on your network, instead of failing at once. If that's turned off, Retro Pocket says where to turn it on, and the Mac's question now says why it's asked.
+- Someone in the host's own home can join with the room's code, even when the home's router doesn't let them back in through its internet address (many don't). Before, they read "Couldn't reach the room".
+- When the host's internet provider shares one internet address between many homes, the room now says the connection doesn't let friends in from outside, and that someone else can host. It no longer asks the host to change a router setting that wouldn't help.
 
 ## v1.5.0: More players on the DS
 ### New

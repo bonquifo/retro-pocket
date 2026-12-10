@@ -94,11 +94,29 @@ class TestUpnp(unittest.TestCase):
             self.assertTrue(mapper.map(47630, internal_ip='192.168.1.5'))
             self.assertIsNone(mapper.external_ip, address)
 
+    def test_a_router_with_no_internet_address_of_its_own_says_no(self):
+        # miniupnpd since 2.2 behind carrier-grade NAT or another router: every mapping fails (501), and
+        # GetExternalIPAddress still gives its own outside address
+        for address, shared in (('100.64.0.2', True), ('192.168.0.2', True), ('0.0.0.0', False), ('', False),
+                                ('1.2.3.4', False)):
+            igd = Igd(self, lambda action, fields, address=address:
+                      external(address) if action == 'GetExternalIPAddress' else (500, fault(501)))
+            mapper = igd.mapper()
+            with mock.patch.object(lobby, 'default_gateway', return_value=None):
+                self.assertFalse(mapper.map(47630, internal_ip='192.168.1.5'))
+            self.assertEqual(mapper.shared, shared, address)
+            self.assertIsNone(mapper.external_ip)
+        mapper.shared = True
+        with mock.patch.object(lobby, 'default_gateway', return_value=None):
+            mapper.map(47630, internal_ip='192.168.1.5')
+        self.assertFalse(mapper.shared)  # Each try finds out again
+        self.assertFalse(lobby.PortMapper().behind_another())  # No router found: nothing to ask
+
     def test_same_ports_only(self):
         igd = Igd(self, lambda action, fields: (500, fault(724)))
         with mock.patch.object(lobby, 'default_gateway', return_value=None):
             self.assertFalse(igd.mapper().map(47630, internal_ip='192.168.1.5'))
-        self.assertEqual(len(igd.calls), 1)  # No other outside port will do
+        self.assertEqual([action for action, _ in igd.calls].count('AddPortMapping'), 1)  # No other port will do
 
 
 class NatPmp:
@@ -198,11 +216,11 @@ class TestGateway(unittest.TestCase):
 
 
 class TestHubStatus(unittest.TestCase):
-    def status(self, mapped, external_ip):
+    def status(self, mapped, external_ip, shared=False):
         hub = lobby.Hub('Host', {'id': 'snes-x', 'title': 'X', 'platform': 'SNES', 'players': 2}, port=0)
         for part in (hub._wake_r, hub._wake_w, hub.selector):
             self.addCleanup(part.close)
-        hub.upnp = mock.Mock(external_ip=external_ip, external_port=50000, lease=0, refused=False)
+        hub.upnp = mock.Mock(external_ip=external_ip, external_port=50000, lease=0, refused=False, shared=shared)
         hub.upnp.map.return_value = mapped
         hub.port = 47630
         hub._open_router()
@@ -217,6 +235,11 @@ class TestHubStatus(unittest.TestCase):
         self.assertIn("internet connection doesn't let others in", self.status(True, None).upnp_status)
         self.assertIn("router didn't let others in", self.status(False, None).upnp_status)
 
+    def test_a_router_with_no_internet_address_of_its_own_is_not_blamed(self):
+        status = self.status(False, None, shared=True).upnp_status
+        self.assertIn("internet connection doesn't let others in", status)
+        self.assertNotIn('UPnP', status)  # It's on: turning it on wouldn't help
+
     def test_a_mac_asking_about_its_network_is_waited_for(self):
         hub = self.status(False, None)
         answers = iter([False, False, True])
@@ -225,7 +248,7 @@ class TestHubStatus(unittest.TestCase):
             ok = next(answers)
             hub.upnp.refused = not ok
             return ok
-        hub.upnp = mock.Mock(external_ip='1.2.3.4', external_port=50000, lease=0, refused=True)
+        hub.upnp = mock.Mock(external_ip='1.2.3.4', external_port=50000, lease=0, refused=True, shared=False)
         hub.upnp.map.side_effect = map_port
         with mock.patch.object(lobby, 'ROUTER_RETRY_EVERY', 0.01):
             hub._open_router()
@@ -234,7 +257,7 @@ class TestHubStatus(unittest.TestCase):
 
     def test_a_mac_that_never_allows_it_says_where_the_setting_is(self):
         hub = self.status(False, None)
-        hub.upnp = mock.Mock(external_ip=None, external_port=None, lease=0, refused=True)
+        hub.upnp = mock.Mock(external_ip=None, external_port=None, lease=0, refused=True, shared=False)
         hub.upnp.map.return_value = False
         with mock.patch.object(lobby, 'ROUTER_RETRY_EVERY', 0.01), mock.patch.object(lobby, 'LOCAL_NETWORK_WAIT', 0.1):
             hub._open_router()

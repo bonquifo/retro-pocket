@@ -340,6 +340,7 @@ class PortMapper:
         self.external_port = None   # The port friends connect to (the room's own unless that was taken)
         self.lease = 0              # Seconds a mapping lasts (0: until removed)
         self.refused = False        # A Mac's Local Network setting stopped the last try (local_network_refused)
+        self.shared = False         # The router said no as it has no internet address of its own (behind_another)
 
     def find(self, timeout=2.5):
         search = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
@@ -389,12 +390,13 @@ class PortMapper:
 
     def map(self, port, protocol='TCP', internal_ip=None):
         """Forward ``port`` on this computer from the router's internet side. True if the router agreed."""
-        self.refused = False
+        self.refused = self.shared = False
         if self._upnp(port, protocol, internal_ip or local_address()):
             self.method = 'upnp'
         elif self._natpmp(port, protocol):
             self.method = 'natpmp'
         else:
+            self.shared = self.behind_another()
             return False
         if self.external_ip:
             try:
@@ -415,6 +417,19 @@ class PortMapper:
         if self.method == 'natpmp':
             return self._natpmp(port, protocol)
         return False
+
+    def behind_another(self):
+        """Whether the UPnP router has no internet address of its own: it's behind another router, or the
+        provider shares one address among many homes (carrier-grade NAT). Routers since miniupnpd 2.2 turn
+        every mapping down then, as no one outside could use it, yet still say which address they have."""
+        if self.control is None:
+            return False
+        try:
+            answer = _soap(self.control, self.service, 'GetExternalIPAddress', {})
+            address = ipaddress.ip_address(answer.split('NewExternalIPAddress>')[1].split('<')[0].strip())
+        except (OSError, IndexError, ValueError):
+            return False
+        return not (address.is_global or address.is_unspecified)
 
     # UPnP IGD
     def _add(self, external, port, protocol, internal, lease):
@@ -692,7 +707,7 @@ class Hub:
         with self.lock:
             if ok and self.upnp.external_ip:
                 self.upnp_status = 'Friends anywhere can join with this code.'
-            elif ok:
+            elif ok or self.upnp.shared:
                 self.upnp_status = ("Only players on your home network can join: your internet connection "
                                     "doesn't let others in. Someone else can host instead.")
             elif self.upnp.refused:
@@ -1281,7 +1296,8 @@ class Guest:
         """The room's connection, else None and why in ``error``. A room that turns the first try away
         (a network waking up, a busy router) gets a few more, for a few seconds; one that never answers
         doesn't, so a wrong code says so without a longer wait. On a Mac that hasn't let Retro Pocket reach
-        its home network yet, one there gets longer: the Mac is likely asking, and it works once allowed."""
+        its home network yet, one there gets longer: the Mac is likely asking, and it works once allowed.
+        A room whose internet address doesn't lead back here may be in this very home (_same_home)."""
         started = time.monotonic()
         while True:
             try:
@@ -1295,14 +1311,40 @@ class Guest:
                 refused = local_network_refused(exc, self.address[0])
                 waited = time.monotonic() - started
                 if isinstance(exc, socket.timeout) or waited >= (LOCAL_NETWORK_WAIT if refused else CONNECT_RETRY_FOR):
-                    self.error = LOCAL_NETWORK if refused else UNREACHABLE
-                    return None
-                time.sleep(CONNECT_RETRY_EVERY)
-                continue
+                    sock = None if refused else self._same_home()
+                    if sock is None:
+                        self.error = LOCAL_NETWORK if refused else UNREACHABLE
+                        return None
+                else:
+                    time.sleep(CONNECT_RETRY_EVERY)
+                    continue
             if self.closed:  # Left while it connected
                 sock.close()
                 return None
             return sock
+
+    def _same_home(self):
+        """The room on this computer's own network, when the code's internet address didn't answer: many
+        home routers don't let the computers behind them reach the router's own internet address, so
+        someone in the host's home who pastes the code would never get in. Rooms that answer on this
+        network are tried, those on the code's port first. Only the code's room lets the guest in: another
+        drops it after its first message, and the player reads WRONG_CODE."""
+        try:
+            if not ipaddress.ip_address(self.address[0]).is_global:
+                return None
+            rooms = sorted(discover(), key=lambda room: room['port'] != self.address[1])
+        except (OSError, ValueError):
+            return None
+        for room in rooms:
+            if self.closed:
+                return None
+            try:
+                sock = room_crypto.connect((room['address'], room['port']), self.key, timeout=3)
+            except (OSError, ValueError):
+                continue
+            self.address, self.port = (room['address'], room['port']), room['port']
+            return sock
+        return None
 
     def _message(self, kind, payload):
         if kind == WELCOME:
