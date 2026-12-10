@@ -9,7 +9,7 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
-## Unreleased: Rooms that start by themselves
+## v1.6.0: Rooms that start by themselves
 ### New
 - Online rooms connect by themselves on Nintendo DS, Nintendo 3DS, GameCube and Wii: when the game opens, the host's emulator is already hosting and everyone else's joins it, with nothing to click. If a friend's computer is quicker than the host's, it waits for it. (On Linux, GameCube and Wii games still show what to click.)
 - If a friend's internet drops during an online game, they get back into the room by themselves when it's back (for up to three minutes), with their place kept. In NES, SNES and Nintendo 64 games, their game waits meanwhile and then carries on with everyone else's, from where the game is by then. A Game Boy link cable plugs back in.
