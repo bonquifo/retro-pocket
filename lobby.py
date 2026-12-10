@@ -16,6 +16,12 @@ what they see. Only the code carries the key. A room is listed on its own
 network (to private addresses only) unless the host hides it, and joining a
 listed room still takes its code.
 
+A guest whose connection drops (no goodbye: a line gone quiet, a router
+restarting) gets back in by itself for a few minutes, with its place and
+seat: the room keeps them (Hub.away) and knows the member by a secret it
+gave only them (WELCOME). The game, if one runs, connects again on its own
+(netplay.py).
+
 Each player picks a game in their library first, then hosts or joins with
 it. What a room can play depends on the console (MODES), and for Mario Kart
 DS and Super Smash Bros. Brawl, also the games' own Nintendo Wi-Fi Connection
@@ -61,13 +67,13 @@ import urllib.parse
 import urllib.request
 from xml.etree import ElementTree
 
-from netplay import (BROADCAST, DEFAULT_PORT, ERROR, G_DATA, G_JOINED, G_LEFT, HELLO, PROTOCOL, WELCOME, Frames,
-                     frame, json_frame)
+from netplay import (BROADCAST, BYE, DEFAULT_PORT, ERROR, G_DATA, G_JOINED, G_LEFT, GAME_TIMEOUT, HELLO, PING, PONG,
+                     PROTOCOL, REJOIN_EVERY, REJOIN_FOR, WELCOME, Frames, frame, json_frame)
 import netguard
 import room_crypto
 import wfc
 
-STATE, START, END, PING, PONG, BYE, GAME_STATUS, TUNNEL, WFC = 3, 6, 7, 8, 9, 11, 12, 31, 32
+STATE, START, END, GAME_STATUS, TUNNEL, WFC = 3, 6, 7, 12, 31, 32
 DISCOVER = b'RETRO-POCKET?3'
 MODES = {'NES': 'lockstep', 'SNES': 'lockstep', 'N64': 'lockstep', 'GB': 'link', 'GBC': 'link',
          'GBA': 'netpacket', 'GCN': 'dolphin', 'Wii': 'dolphin', 'NDS': 'melonds', '3DS': 'azahar'}
@@ -88,6 +94,7 @@ GAME_FIELDS = ('id', 'title', 'platform', 'release', 'players')  # What a room l
 LOBBY_LIMIT = 64 * 1024
 PING_EVERY = 2.0
 TIMEOUT = 20.0
+AWAY_FOR = REJOIN_FOR + TIMEOUT + 30  # How long a member who lost the connection keeps their place
 HANDSHAKE_TIMEOUT = 10.0       # To prove it knows the room's key
 PENDING_PER_ADDRESS = 8        # Connections from one address still doing that (a whole room behind one router)
 WFC_PLAYERS = 4                # Mario Kart DS and Brawl play four at a time online
@@ -615,6 +622,12 @@ class _Peer:
         self.handshake = room_crypto.Handshake(room_key, initiator=False)
         self.hello = bytearray()  # The other side's half of the handshake, as it arrives
         self.channel = None
+        self.pongs = False        # A game's connection that answers pings: silence means its line is gone
+        self.bye = False          # A game that said it's closing: it left, it didn't lose the connection
+
+
+class _NotYet(ValueError):
+    """A refusal worth trying again in a moment: a seat whose player isn't back in the room yet."""
 
 
 class Hub:
@@ -642,6 +655,7 @@ class Hub:
         self.members = {0: {'id': 0, 'name': self.name, 'game': self.game, 'rtt': 0, 'host': True,
                             'cpu': processor()}}
         self.peers = {}          # socket -> _Peer
+        self.away = {}           # member id -> (member, since when): lost the connection, may come back
         self.session = None
         self.closed = False
         self.notes = deque(maxlen=20)  # Things to show the host
@@ -783,14 +797,16 @@ class Hub:
             players = ready[:self.capacity()]
             token = secrets.token_hex(16)
             slots = {m['id']: slot for slot, m in enumerate(players)}
+            seats = {slot: secrets.token_hex(16) for slot in slots.values()}  # Each seat's own, to take it back
             names = {str(slot): m['name'] for slot, m in enumerate(players)}
             worst = max((m.get('rtt', 0) for m in players), default=0)
             # Inputs take half a round trip to or from the host; between two guests, relayed by the host,
             # up to a whole one. In frames, plus a margin.
             one_way = worst if len(players) > 2 else worst / 2
             delay = max(2, min(10, 2 + int(one_way * 60 + 0.999)))
-            session = {'token': token, 'slots': slots, 'games': {}, 'queues': {s: [] for s in slots.values()},
-                       'left': set(), 'tunnels': {}, 'wfc': None, 'front': None, 'guard': None}
+            session = {'token': token, 'slots': slots, 'seats': seats, 'games': {},
+                       'queues': {s: [] for s in slots.values()}, 'left': set(), 'tunnels': {}, 'wfc': None,
+                       'front': None, 'guard': None}
             if self.mode == 'wfc':
                 self._start_wfc(session, [m['id'] for m in players])  # ValueError if it can't
             if self.mode in netguard.HOST_PORTS:  # Before the emulator starts: only the room reaches it
@@ -806,7 +822,8 @@ class Hub:
             for member in players[1:]:
                 peer = self._peer_of(member['id'])
                 if peer is not None:
-                    self._queue(peer, json_frame(START, dict(common, slot=slots[member['id']], name=member['name'])))
+                    slot = slots[member['id']]
+                    self._queue(peer, json_frame(START, dict(common, slot=slot, seat=seats[slot], name=member['name'])))
             for member in self.members.values():
                 if member['id'] not in slots and not member.get('host'):
                     peer = self._peer_of(member['id'])
@@ -814,7 +831,8 @@ class Hub:
                         self._queue(peer, json_frame(ERROR, {'message': 'The room is full: watch this time'}))
             self._broadcast_state()
         self._wake()
-        return dict(common, slot=0, name=self.name, address=f'127.0.0.1:{self.port}', key=self.key.hex())
+        return dict(common, slot=0, seat=seats[0], name=self.name, address=f'127.0.0.1:{self.port}',
+                    key=self.key.hex())
 
     def end_game(self):
         with self.lock:
@@ -825,8 +843,9 @@ class Hub:
                 self._unregister(sock)
                 sock.close()
             for peer in list(self.peers.values()):
-                if peer.role == 'game':
-                    self._drop(peer)
+                if peer.role == 'game':  # Said, so a game doesn't take it for a lost line and try to get back in
+                    self._queue(peer, json_frame(BYE, {'message': 'The host ended the game'}))
+                    self._drop(peer, flush=True)
                 elif peer.role == 'lobby':
                     self._queue(peer, json_frame(END, {}))
             self.session = None
@@ -928,12 +947,19 @@ class Hub:
                 if now - last_ping >= PING_EVERY:
                     last_ping = now
                     for peer in list(self.peers.values()):
-                        if peer.role == 'lobby':
+                        if peer.role in ('lobby', 'game'):
                             self._queue(peer, frame(PING, struct.pack('!d', now)))
-                        # Lobby members answer pings; a game's connection may be quiet (a link cable at rest).
+                        # Lobby members answer pings, and games that do (a game may otherwise be quiet: a link
+                        # cable at rest). A game is given less time: the others wait for its input meanwhile.
                         if (peer.role == 'lobby' and now - peer.seen > TIMEOUT) or (
-                                peer.role is None and now - peer.accepted > HANDSHAKE_TIMEOUT):
+                                peer.role == 'game' and peer.pongs and now - peer.seen > GAME_TIMEOUT):
+                            self._drop(peer, lost=True)
+                        elif peer.role is None and now - peer.accepted > HANDSHAKE_TIMEOUT:
                             self._drop(peer)
+                    for member_id, (member, since) in list(self.away.items()):
+                        if now - since > AWAY_FOR:
+                            del self.away[member_id]
+                            self._close_tunnel(member_id)
         with self.lock:
             if self.session is not None:
                 self._stop_services(self.session)
@@ -986,8 +1012,8 @@ class Hub:
             return
         except OSError:
             data = b''
-        if not data:
-            self._drop(peer)
+        if not data:  # Ended without saying goodbye: a member may come back (Guest._rejoin)
+            self._drop(peer, lost=not peer.bye)
             return
         peer.seen = time.monotonic()
         try:
@@ -1012,7 +1038,7 @@ class Hub:
             try:
                 self._message(peer, kind, payload)
             except (ValueError, KeyError, TypeError, struct.error) as exc:
-                self._queue(peer, json_frame(ERROR, {'message': f'Refused: {exc}'}))
+                self._queue(peer, json_frame(ERROR, {'message': f'Refused: {exc}', 'retry': isinstance(exc, _NotYet)}))
                 self._drop(peer, flush=True)
                 return
 
@@ -1022,43 +1048,60 @@ class Hub:
         except BlockingIOError:
             return
         except OSError:
-            self._drop(peer)
+            self._drop(peer, lost=not peer.bye)
             return
         del peer.out[:sent]
         if not peer.out and getattr(peer, 'closing', False):
             self._drop(peer)
 
-    def _drop(self, peer, flush=False):
+    def _drop(self, peer, flush=False, lost=False):
+        """Close a connection. ``lost``: it ended without a goodbye, so a member keeps their place for a while
+        (self.away) and the others read that they lost the connection, not that they left."""
         if flush and peer.out:
             peer.closing = True
             return
-        if peer.sock not in self.peers:
+        if not self._retire(peer):
             return
-        del self.peers[peer.sock]
-        self._unregister(peer.sock)
-        try:
-            peer.sock.close()
-        except OSError:
-            pass
         if peer.role == 'lobby' and peer.member in self.members:
             member = self.members.pop(peer.member)
-            self._note(f"{member['name']} left the room")
+            if lost:
+                self.away[peer.member] = (member, time.monotonic())
+                self._note(f"{member['name']} lost the connection")
+            else:
+                self._note(f"{member['name']} left the room")
             session = self.session
             if session and peer.member in session['slots']:
                 slot = session['slots'][peer.member]
                 if slot not in session['games']:
-                    self._game_left(slot)
-                tunnel = session['tunnels'].pop(peer.member, None)
-                if tunnel is not None:
-                    self._unregister(tunnel)
-                    tunnel.close()
+                    self._game_left(slot, lost)
+                if not lost:  # Kept for one who may come back: their emulator's link to the host's stays the same
+                    self._close_tunnel(peer.member)
                 if session.get('wfc') is not None:
                     session['wfc'].leave(peer.member)
             self._broadcast_state()
         elif peer.role == 'game' and self.session is not None and peer.slot is not None:
             if self.session['games'].get(peer.slot) is peer:
                 del self.session['games'][peer.slot]
-                self._game_left(peer.slot)
+                self._game_left(peer.slot, lost)
+
+    def _retire(self, peer):
+        """Forget a connection and close it; False if it was already gone."""
+        if peer.sock not in self.peers:
+            return False
+        del self.peers[peer.sock]
+        self._unregister(peer.sock)
+        try:
+            peer.sock.close()
+        except OSError:
+            pass
+        return True
+
+    def _close_tunnel(self, member_id):
+        session = self.session
+        tunnel = session['tunnels'].pop(member_id, None) if session else None
+        if tunnel is not None:
+            self._unregister(tunnel)
+            tunnel.close()
 
     def _unregister(self, sock):
         try:
@@ -1066,12 +1109,12 @@ class Hub:
         except (KeyError, ValueError, OSError):
             pass
 
-    def _game_left(self, slot):
+    def _game_left(self, slot, lost=False):
         session = self.session
         if session is None or slot in session['left']:
             return
         session['left'].add(slot)
-        self._relay(slot, BROADCAST, frame(G_LEFT, bytes((slot,))))
+        self._relay(slot, BROADCAST, frame(G_LEFT, bytes((slot, 1 if lost else 0))))
 
     def _message(self, peer, kind, payload):
         if peer.role is None:
@@ -1082,6 +1125,10 @@ class Hub:
         if peer.role == 'game':
             if kind == G_DATA and len(payload) >= 3:
                 self._relay(peer.slot, payload[1], frame(G_DATA, bytes((peer.slot, payload[1])) + payload[2:]))
+            elif kind == PONG:
+                peer.pongs = True
+            elif kind == BYE:
+                peer.bye = True
             return
         if kind == PONG and len(payload) == 8:
             sent, = struct.unpack('!d', payload)
@@ -1116,18 +1163,34 @@ class Hub:
             if session is None or not secrets.compare_digest(str(hello.get('token', '')), session['token']):
                 raise ValueError('no such game')
             slot = int(hello.get('slot', -1))
-            if slot not in session['queues'] or slot in session['games'] or slot in session['left']:
+            if slot not in session['queues']:
                 raise ValueError('that seat is taken')
+            old = session['games'].get(slot)
+            if old is not None or slot in session['left']:
+                self._take_seat_back(session, slot, str(hello.get('seat') or ''), old)
             peer.role, peer.slot = 'game', slot
             peer.frames.limit = 64 * 1024 * 1024  # Machine states
             session['games'][slot] = peer
-            for data in session['queues'].pop(slot, []):
+            self._queue(peer, json_frame(WELCOME, {'slot': slot}))
+            for data in session['queues'].pop(slot, None) or ():
                 self._queue(peer, data)
             session['queues'][slot] = None  # Connected: no more queueing
             self._relay(slot, BROADCAST, frame(G_JOINED, bytes((slot,))))
             return
         if role != 'lobby':
             raise ValueError('unknown role')
+        back = self._returning(hello.get('rejoin'))
+        if back is not None:
+            member_id, member = back
+            self.members[member_id] = member
+            peer.role, peer.member = 'lobby', member_id
+            self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port, 'secret': member['secret']}))
+            self._note(f"{member['name']} is back")
+            session = self.session
+            if session and member_id in session['slots'] and session.get('wfc') is not None:
+                session['wfc'].join(member_id)
+            self._broadcast_state()
+            return
         if len(self.members) >= MAX_MEMBERS:
             raise ValueError('the room is full')
         game = hello.get('game') or {}
@@ -1136,12 +1199,46 @@ class Hub:
         game['release'] = clean_name(game.get('release') or '', '', 60) or None
         member_id = self._next_member
         self._next_member += 1
+        # The secret lets this member back in, with their seat, after losing the connection (Guest._rejoin)
         self.members[member_id] = {'id': member_id, 'name': clean_name(hello.get('name')), 'game': game, 'rtt': 0,
-                                   'cpu': str(hello.get('cpu') or '')[:16]}
+                                   'cpu': str(hello.get('cpu') or '')[:16], 'secret': secrets.token_hex(16)}
         peer.role, peer.member = 'lobby', member_id
-        self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port}))
+        self._queue(peer, json_frame(WELCOME, {'member': member_id, 'port': self.port,
+                                               'secret': self.members[member_id]['secret']}))
         self._note(f"{self.members[member_id]['name']} joined with {game['title']}")
         self._broadcast_state()
+
+    def _returning(self, rejoin):
+        """(member id, member) for a lobby connection that proves it is a member who lost theirs, else None.
+        One the room still thinks is here (its old connection hasn't timed out yet) replaces it."""
+        if not isinstance(rejoin, dict) or type(rejoin.get('member')) is not int:
+            return None
+        member_id, secret = rejoin['member'], str(rejoin.get('secret') or '')
+        if member_id in self.away:
+            member = self.away[member_id][0]
+            if not secrets.compare_digest(secret, member['secret']):
+                return None
+            del self.away[member_id]
+            return member_id, member
+        member, old = self.members.get(member_id), self._peer_of(member_id)
+        if member is None or old is None or not secrets.compare_digest(secret, member.get('secret', '')):
+            return None
+        self._retire(old)
+        return member_id, member
+
+    def _take_seat_back(self, session, slot, seat, old):
+        """A game connecting to a seat that has one, or had and lost it: only with the seat's own key, and
+        once its player is back in the room. The old connection, if the room hasn't seen it end, goes."""
+        if not seat or not secrets.compare_digest(seat, session['seats'].get(slot, '')):
+            raise ValueError('that seat is taken')
+        member_id = next((m for m, s in session['slots'].items() if s == slot), None)
+        if member_id not in self.members and member_id not in self.away:
+            raise ValueError("that seat's player left the room")
+        if member_id != 0 and self._peer_of(member_id) is None:
+            raise _NotYet("that seat's player isn't back in the room yet")
+        if old is not None:
+            self._drop(old, lost=True)
+        session['left'].discard(slot)
 
     def _relay(self, src, dst, data):
         session = self.session
@@ -1192,6 +1289,7 @@ OTHER_VERSION = ("That room is on another version of Retro Pocket. Both of you n
                  "it offers to update when the library opens.")
 WRONG_CODE = "That code doesn't open this room. Check it was copied whole, or ask the host for it again."
 LOST = 'The connection to the room was lost.'
+REJOINING = 'Lost the connection to the room: getting back in…'
 LOCAL_NETWORK = ("Couldn't reach the room. Your Mac needs to let Retro Pocket find devices on your network: in "
                  "System Settings → Privacy & Security → Local Network, turn on Retro Pocket, then join again. "
                  "If it's already on, check the code and that the room is still open.")
@@ -1245,12 +1343,16 @@ class Guest:
         self.key = room_crypto.check_room_key(key) if key is not None else None
         self.state = None
         self.member = None
+        self.secret = None          # From the room: what lets this member back in after a lost connection
         self.port = address[1]
         self.started = deque()      # START messages for the library to act on
         self.ended = False
         self.error = ''
         self.closed = False
-        self.connected = False
+        self.connected = False      # Has been in the room
+        self.rejoining = False      # Lost the connection, trying to get back in
+        self._rejoin_until = None
+        self._in_room = self._refused = False  # This connection: welcomed, or turned away
         self.tunnel = None
         self.guard = None           # Keeps other devices from this computer's emulator (netguard)
         self.front = None           # Nintendo WFC: this computer's side (wfc.Front)
@@ -1268,12 +1370,31 @@ class Guest:
         if sock is None:
             self.closed = True
             return
+        while sock is not None:
+            self._serve(sock)
+            # In the room before, and it ended without a goodbye or a refusal: the line may be back soon
+            sock = self._rejoin() if self.connected and not (self.closed or self._refused) else None
+        if self.rejoining and not (self.closed or self._refused):  # Not back in time
+            self.error = LOST
+        if not self.error and not self.closed:
+            # A room drops a connection whose key is wrong without a word.
+            self.error = LOST if self.connected else WRONG_CODE
+        self.closed = True
+        self.rejoining = False
+        self._close_tunnel()
+        self._close_front()
+
+    def _serve(self, sock):
+        """One connection to the room, until it ends."""
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(TIMEOUT)
         self.sock = sock
-        self.send(json_frame(HELLO, {'app': 'retro-pocket', 'protocol': PROTOCOL, 'role': 'lobby',
-                                     'name': self.name, 'version': self.version, 'game': self.game,
-                                     'cpu': processor()}))
+        self._in_room = self._refused = False
+        hello = {'app': 'retro-pocket', 'protocol': PROTOCOL, 'role': 'lobby', 'name': self.name,
+                 'version': self.version, 'game': self.game, 'cpu': processor()}
+        if self.member is not None and self.secret:
+            hello['rejoin'] = {'member': self.member, 'secret': self.secret}
+        self.send(json_frame(HELLO, hello))
         frames = Frames(64 * 1024 * 1024)
         try:
             while not self.closed:
@@ -1283,14 +1404,32 @@ class Guest:
                 for kind, payload in frames.feed(data):
                     self._message(kind, payload)
         except (OSError, ValueError):
-            if not self.closed:
-                self.error = self.error or LOST
-        if not self.error and not self.closed:
-            # A room drops a connection whose key is wrong without a word.
-            self.error = 'The host closed the room.' if self.connected else WRONG_CODE
-        self.closed = True
-        self._close_tunnel()
-        self._close_front()
+            pass
+        self.sock = None
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def _rejoin(self):
+        """A new connection to the room after losing the last, for up to REJOIN_FOR (since it was first lost,
+        however often a new one ends before the room takes it), else None. The room keeps this member's
+        place and seat meanwhile; the game, if one runs, gets back in by itself (netplay)."""
+        if self._rejoin_until is None:
+            self._rejoin_until = time.monotonic() + REJOIN_FOR
+        self.rejoining = True
+        while not self.closed and time.monotonic() < self._rejoin_until:
+            try:
+                sock = room_crypto.connect(self.address, self.key, timeout=8)
+            except (OSError, ValueError):
+                if not self.closed:
+                    time.sleep(REJOIN_EVERY)
+                continue
+            if self.closed:
+                sock.close()
+                return None
+            return sock
+        return None
 
     def _connect(self):
         """The room's connection, else None and why in ``error``. A room that turns the first try away
@@ -1348,8 +1487,10 @@ class Guest:
 
     def _message(self, kind, payload):
         if kind == WELCOME:
-            self.member = json.loads(payload).get('member')
-            self.connected = True
+            welcome = json.loads(payload)
+            self.member, self.secret = welcome.get('member'), welcome.get('secret')
+            self.connected = self._in_room = True
+            self.rejoining, self._rejoin_until = False, None
         elif kind == STATE:
             self.state = json.loads(payload)
         elif kind == PING:
@@ -1364,6 +1505,8 @@ class Guest:
             self.error = clean_name(json.loads(payload).get('message', ''), 'The room refused this', 200)
             if kind == BYE:
                 self.closed = True
+            elif not self._in_room:  # Turned away: no trying again
+                self._refused = True
         elif kind == TUNNEL and self.tunnel is not None and self._emulator is not None:
             try:
                 self.tunnel.sendto(payload, self._emulator)
@@ -1373,14 +1516,20 @@ class Guest:
             self.front.deliver(payload)
 
     def send(self, data):
-        if self.sock is None:
+        sock = self.sock
+        if sock is None:  # Between connections: what the room would have heard is lost with the line
             return
         try:
             with self._lock:
-                self.sock.sendall(data)
+                sock.sendall(data)
         except OSError:
-            self.error = self.error or LOST
-            self.closed = True
+            if not self.connected:
+                self.error = self.error or LOST
+                self.closed = True
+            try:  # The reading side sees it end, and gets back in (_rejoin)
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def game_status(self, running, message=''):
         self.send(json_frame(GAME_STATUS, {'running': running, 'message': message}))

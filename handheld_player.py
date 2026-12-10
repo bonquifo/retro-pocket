@@ -339,7 +339,7 @@ class Player:
             else:
                 self.draw_button(rect, self.system.labels.get(button, button.upper()), pressed)
         note = self.note if time.monotonic() < self.note_until else ''
-        status = (self.save_status or note or (self.session.status if self.session else '') or self.audio_status
+        status = (self.save_status or note or (self.session.line() if self.session else '') or self.audio_status
                   or self.help)
         self.text(status, self.status_rect, 20, MUTED)
         self.window_frame.draw_grip(self.screen)

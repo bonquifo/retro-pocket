@@ -529,7 +529,9 @@ class OnlinePanel:
         y += 30
         mine = next((m for m in state.get('members', ()) if m['id'] == guest.member), None)
         color = '#a9ebad'
-        if self.playing:
+        if guest.rejoining:
+            text, color = lobby.REJOINING, '#f2d27a'
+        elif self.playing:
             text = 'Playing…'
         elif mine and mine.get('problem'):
             text, color = mine['problem'], '#f2b8b5'

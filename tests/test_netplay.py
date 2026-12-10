@@ -632,8 +632,8 @@ class TestLockstep(unittest.TestCase):
         run_lockstep(sessions[1:], cores[1:], 200, busy_pads)
         self.assertIn('left', sessions[1].status)
 
-    def test_a_room_gone_mid_game_is_said_in_plain_words(self):
-        """The host quit Retro Pocket or lost the network: the room's connections end at once."""
+    def test_a_room_closed_mid_game_is_said_in_plain_words(self):
+        """The host quit Retro Pocket: the room says goodbye, so nobody tries to get back in."""
         sessions, cores = self.sessions()
         run_lockstep(sessions, cores, 50, busy_pads)
         self.sessions_room.hub.close()
@@ -643,8 +643,32 @@ class TestLockstep(unittest.TestCase):
         with mock.patch('sys.stderr') as log:
             sessions[1].poll()
         self.assertTrue(sessions[1].offline)
-        self.assertEqual(sessions[1].status, 'Offline: the connection to the host was lost. Esc closes the game.')
+        self.assertEqual(sessions[1].line(), 'The host closed the room. Esc closes the game.')
+        self.assertIsNone(sessions[1].rejoining)
         self.assertIn(connection.error, ''.join(str(c) for c in log.mock_calls))  # What the system said: the log
+
+    def test_a_game_the_host_ends_isnt_taken_for_a_lost_line(self):
+        sessions, cores = self.sessions()
+        run_lockstep(sessions, cores, 50, busy_pads)
+        self.sessions_room.hub.end_game()
+        self.assertTrue(wait_for(lambda: sessions[1].poll() or sessions[1].offline))
+        self.assertEqual(sessions[1].line(), 'The host ended the game. Esc closes the game.')
+        self.assertIsNone(sessions[1].rejoining)
+
+    def test_a_line_that_never_comes_back(self):
+        """No goodbye: the game waits while it tries to get back in, then plays on alone."""
+        sessions, cores = self.sessions()
+        run_lockstep(sessions, cores, 50, busy_pads)
+        with mock.patch.object(netplay, 'REJOIN_FOR', 0.3), mock.patch.object(netplay, 'REJOIN_EVERY', 0.05), \
+                mock.patch.object(netplay, '_open', side_effect=OSError('No route to host')), mock.patch('sys.stderr'):
+            sessions[1].connection.sock.shutdown(socket.SHUT_RDWR)
+            self.assertTrue(wait_for(lambda: sessions[1].poll() or sessions[1].offline))
+            self.assertEqual(sessions[1].line(), netplay.REJOINING)
+            self.assertEqual(sessions[1].frames_due(), 0)  # Waiting: the host's game comes when it's back
+            sessions[1].rejoining.join(5)
+            sessions[1].poll()
+        self.assertEqual(sessions[1].line(), netplay.OFFLINE)
+        self.assertGreater(sessions[1].frames_due(), 0)  # Playing on alone
 
     def test_the_host_starts_without_a_guest_that_never_loads(self):
         settings = Room(self, SNES).start()
@@ -658,6 +682,277 @@ class TestLockstep(unittest.TestCase):
             host.frames_due()
             run_lockstep([host], [core], 30)
         self.assertEqual(core.frames, 31)
+
+
+def drive(sessions, cores, frames, pads=busy_pads, seen=None, timeout=20.0):
+    """Like run_lockstep, but until every seat has run ``frames``, one getting back in included. ``seen``: each
+    seat's status lines, in the order they showed."""
+    deadline = time.monotonic() + timeout
+    tick = 0
+    while any(s.frame < frames for s in sessions):
+        if time.monotonic() > deadline:
+            raise AssertionError(f'stuck at {[s.frame for s in sessions]}: {[s.line() for s in sessions]}')
+        tick += 1
+        for index, (session, core) in enumerate(zip(sessions, cores)):
+            if session.frame >= frames:
+                session.poll()
+            else:
+                for _ in range(session.frames_due()):
+                    inputs = session.exchange(pads(session.slot, tick))
+                    if inputs is None:
+                        break
+                    for port, (pressed, analog) in inputs.items():
+                        core.set_input(port, pressed, analog)
+                    core.advance()
+                    session.after_frame(core)
+            if seen is not None and (not seen[index] or seen[index][-1] != session.line()):
+                seen[index].append(session.line())
+        time.sleep(0.0005)
+
+
+def lockstep_room(test, players):
+    """(room, sessions, cores) of a started lockstep game, every seat on this computer."""
+    room = Room(test, dict(SNES, players=players), guests=players - 1)
+    sessions = sorted((netplay.connect(s) for s in room.start()), key=lambda s: s.slot)  # sessions[n]: seat n
+    for session in sessions:
+        test.addCleanup(session.close)
+    cores = [FakeCore() for _ in sessions]
+    for session, core in zip(sessions, cores):
+        session.start(core)
+    return room, sessions, cores
+
+
+class TestRejoining(unittest.TestCase):
+    def setUp(self):
+        for name, value in (('REJOIN_EVERY', 0.05), ('REJOIN_FOR', 10.0)):
+            patcher = mock.patch.object(netplay, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_guest_whose_line_drops_gets_back_into_the_game(self):
+        room, sessions, cores = lockstep_room(self, 3)
+        drive(sessions, cores, 100)
+        guest = next(g for g in room.guests if room.hub.session['slots'][g.member] == 2)  # Seat 2's library
+        member, name = guest.member, sessions[0].name(2)
+        # The line goes: both of the guest's connections end without a goodbye
+        sessions[2].connection.sock.shutdown(socket.SHUT_RDWR)
+        guest.sock.shutdown(socket.SHUT_RDWR)
+        seen = [[], [], []]
+        with mock.patch('sys.stderr'):
+            drive(sessions, cores, 900, seen=seen)
+        self.assertEqual(len({core.serialize() for core in cores}), 1)  # Every seat computed the same game
+        self.assertEqual({core.frames for core in cores}, {901})
+        self.assertIn(netplay.REJOINING, seen[2])
+        for others in seen[:2]:
+            self.assertIn(f'{name} lost the connection; their side stands still', others)
+            self.assertIn(f'{name} is back in the game', others)
+            self.assertLess(others.index(f'{name} lost the connection; their side stands still'),
+                            others.index(f'{name} is back in the game'))
+        self.assertTrue(wait_for(lambda: not guest.rejoining))
+        self.assertEqual(guest.member, member)  # The same place in the room
+        self.assertEqual(len(room.hub.state()['members']), 3)
+        self.assertIn(f'{name} is back', room.hub.notes)
+        # Saying so is a passing note: the status line clears again for the game
+        with mock.patch.object(netplay, 'NOTE_FOR', 0.1):
+            sessions[0]._back(2, sessions[0].frame)
+            self.assertEqual(sessions[0].line(), f'{name} is back in the game')
+            self.assertTrue(wait_for(lambda: sessions[0].line() == ''))
+
+    def test_the_seats_inputs_count_again_from_the_frame_everyone_agreed(self):
+        """What the guest presses after it's back reaches every seat's game from the same frame."""
+        room, sessions, cores = lockstep_room(self, 2)
+        drive(sessions, cores, 60)
+        sessions[1].connection.sock.shutdown(socket.SHUT_RDWR)
+        with mock.patch('sys.stderr'):
+            drive(sessions, cores, 400, pads=lambda slot, tick: (frozenset({'a'}) if slot else frozenset(), {}))
+        self.assertEqual(cores[0].serialize(), cores[1].serialize())
+        self.assertEqual(cores[0].inputs[1][0], ('a',))  # The guest's button, after it came back
+
+    def test_back_in_the_room_with_the_same_place(self):
+        room = Room(self, SNES)
+        guest = room.guests[0]
+        member = guest.member
+        guest.sock.shutdown(socket.SHUT_RDWR)
+        self.assertTrue(wait_for(lambda: guest.rejoining or 'is back' in ' '.join(room.hub.notes)))
+        self.assertTrue(wait_for(lambda: not guest.rejoining and guest.sock is not None))
+        self.assertEqual((guest.member, guest.error, guest.closed), (member, '', False))
+        self.assertTrue(wait_for(lambda: [m['id'] for m in room.hub.state()['members']] == [0, member]))
+
+    def test_a_guest_that_cant_get_back_says_so(self):
+        room = Room(self, SNES)
+        guest = room.guests[0]
+        with mock.patch.object(lobby, 'REJOIN_FOR', 0.3), mock.patch.object(lobby, 'REJOIN_EVERY', 0.05):
+            room.hub.close()  # Gone without a word: its goodbye never arrives
+            guest.sock.shutdown(socket.SHUT_RDWR)
+            self.assertTrue(wait_for(lambda: guest.closed))
+        self.assertIn(guest.error, (lobby.LOST, 'The host closed the room'))
+
+    def test_only_the_seats_own_game_takes_it_back(self):
+        room, sessions, cores = lockstep_room(self, 2)
+        drive(sessions, cores, 30)
+        start = dict(sessions[1].online, key=room.hub.key.hex())
+        sessions[1].closing = True  # Doesn't try to get back in by itself here
+        sessions[1].connection.sock.shutdown(socket.SHUT_RDWR)
+        self.assertTrue(wait_for(lambda: 1 in room.hub.session['left']))
+        stranger = netplay._open(dict(start, seat='0' * 32))
+        self.addCleanup(stranger.close)
+        self.assertIs(stranger.wait_welcome(5), False)
+        self.assertIn('that seat is taken', stranger.refusal['message'])
+        room.guests[0].leave()  # Its player left the room: no seat to come back to
+        self.assertTrue(wait_for(lambda: len(room.hub.state()['members']) == 1))
+        late = netplay._open(start)
+        self.addCleanup(late.close)
+        self.assertIs(late.wait_welcome(5), False)
+
+    def test_a_seat_waits_for_its_player_to_be_back_in_the_room(self):
+        room, sessions, cores = lockstep_room(self, 2)
+        drive(sessions, cores, 30)
+        start = dict(sessions[1].online, key=room.hub.key.hex())
+        sessions[1].closing = True
+        sessions[1].connection.sock.shutdown(socket.SHUT_RDWR)
+        with mock.patch.object(lobby, 'REJOIN_EVERY', 30):  # The library stays out for now
+            room.guests[0].address = ('127.0.0.1', 1)  # Where its tries go: nothing answers
+            room.guests[0].sock.shutdown(socket.SHUT_RDWR)
+            self.assertTrue(wait_for(lambda: room.guests[0].rejoining and 1 in room.hub.session['left']
+                                     and not room.hub.state()['members'][1:]))
+            early = netplay._open(start)
+            self.addCleanup(early.close)
+            self.assertIsNone(early.wait_welcome(5))  # Worth another try in a moment
+            self.assertTrue(early.refusal['retry'])
+
+    def test_a_silent_game_counts_as_gone(self):
+        """A dead line sends nothing, not even a reset: the room and the game each notice by the pings."""
+        with mock.patch.object(lobby, 'PING_EVERY', 0.05), mock.patch.object(lobby, 'GAME_TIMEOUT', 1.5):
+            room, sessions, cores = lockstep_room(self, 2)
+            drive(sessions, cores, 30)
+            self.assertTrue(wait_for(lambda: sessions[1].connection.pinged
+                                     and all(p.pongs for p in room.hub.peers.values() if p.role == 'game')))
+            sessions[1].closing = True
+            sessions[1].connection.send = lambda data: None  # Its line went quiet
+            self.assertTrue(wait_for(lambda: sessions[0].poll() or 1 in sessions[0].left))
+        self.assertEqual(sessions[0].status, 'Guest 1 lost the connection; their side stands still')
+
+    def test_a_game_that_hears_nothing_gets_back_in(self):
+        room, sessions, cores = lockstep_room(self, 2)
+        drive(sessions, cores, 30)
+        self.assertTrue(wait_for(lambda: sessions[1].connection.pinged, timeout=10))
+        sessions[1].connection.heard -= netplay.GAME_TIMEOUT + 1  # As if nothing came for that long
+        with mock.patch('sys.stderr') as log:
+            sessions[1].poll()
+            self.assertEqual(sessions[1].line(), netplay.REJOINING)
+            drive(sessions, cores, 300)
+        self.assertIn('nothing heard from the room', ''.join(str(c) for c in log.mock_calls))
+        self.assertEqual(cores[0].serialize(), cores[1].serialize())
+
+    def test_a_link_cable_is_plugged_back_in(self):
+        settings = Room(self, GB, guest_game={'id': 'pokemon-gold', 'title': 'Gold', 'platform': 'GBC',
+                                              'players': 2}).start()
+        sessions = [netplay.connect(s) for s in settings]
+        cables = []
+        for session in sessions:
+            self.addCleanup(session.close)
+            cable = socket.create_connection(('127.0.0.1', session.port), timeout=5)
+            self.addCleanup(cable.close)
+            cables.append(cable)
+        a, b = cables
+        with mock.patch('sys.stderr'):
+            sessions[1].connection.sock.shutdown(socket.SHUT_RDWR)
+            self.assertTrue(wait_for(lambda: [s.poll() for s in sessions] and 1 in sessions[0].left))
+            a.sendall(bytes((0x42, 0)))  # Nobody at the other end meanwhile
+            self.assertEqual(a.recv(2), netplay.LinkSession.NO_PARTNER)
+            self.assertTrue(wait_for(lambda: [s.poll() for s in sessions] and sessions[0].partner
+                                     and sessions[1].partner and not sessions[1].offline))
+        self.assertIn('plugged in again', sessions[0].line())
+        a.sendall(bytes((0x42, 0)))
+        self.assertEqual(b.recv(2), bytes((0x42, 0)))
+        b.sendall(bytes((0x99, 0x80)))
+        self.assertEqual(a.recv(2), bytes((0x99, 0x80)))
+
+
+class TestSlowConnection(unittest.TestCase):
+    def judge(self, session, speed, waits, ticks=180):
+        window = netplay.SLOW_WINDOW
+        session._window = (time.monotonic() - window, round(speed * window * session.fps), ticks)
+        session._waits = dict(waits)
+        session._judge()
+        return session.slow
+
+    def test_it_says_whose_connection_holds_the_game_up(self):
+        _, two, _ = lockstep_room(self, 2)
+        self.assertEqual(self.judge(two[0], 0.5, {1: 90}),
+                         'Slow connection with Guest 1: the game runs slower to stay in step')
+        self.assertEqual(self.judge(two[1], 0.5, {0: 90}),  # Either end may be slow: no blame
+                         'Slow connection with Host: the game runs slower to stay in step')
+        _, three, _ = lockstep_room(self, 3)
+        host, first, second = three
+        late = host.name(2)
+        self.assertEqual(self.judge(host, 0.5, {2: 80, 1: 5}),
+                         f"{late}'s connection is slow: the game runs slower to stay in step")
+        # Guests learn whose it is from the host: their own waits can't tell (everything comes through the host)
+        self.assertTrue(wait_for(lambda: [g.poll() for g in (first, second)]
+                                 and first.blame == second.blame == (2, netplay.SLOW_CONNECTION)))
+        self.assertEqual(self.judge(first, 0.5, {0: 40, 2: 45}),
+                         f"{late}'s connection is slow: the game runs slower to stay in step")
+        self.assertEqual(self.judge(second, 0.5, {0: 45, 1: 40}),
+                         'Your connection to the room is slow: the game runs slower to stay in step')
+        self.assertEqual(self.judge(host, 0.5, {1: 40, 2: 45}),
+                         'Slow connection to the other players: the game runs slower to stay in step')
+        self.assertTrue(wait_for(lambda: first.poll() or first.blame[0] == netplay.SLOW_SEVERAL))
+        self.assertEqual(first.slow, 'Slow connection to the room: the game runs slower to stay in step')
+        self.assertEqual(self.judge(first, 0.5, {}),  # Behind without waiting for anyone
+                         "This computer can't keep up: the game runs slower to stay in step")
+        # ...which it tells the host, who says so to the others rather than blame the line
+        self.assertTrue(wait_for(lambda: host.poll() or first.slot in host.behind))
+        self.assertEqual(self.judge(host, 0.5, {1: 80}),
+                         f"{host.name(1)}'s computer can't keep up: the game runs slower to stay in step")
+        self.assertTrue(wait_for(lambda: second.poll() or second.blame == (1, netplay.SLOW_COMPUTER)))
+        self.assertEqual(second.slow, f"{host.name(1)}'s computer can't keep up: the game runs slower to stay in step")
+
+    def test_it_comes_and_goes_with_the_speed(self):
+        _, sessions, _ = lockstep_room(self, 2)
+        host = sessions[0]
+        self.assertEqual(self.judge(host, 0.9, {1: 20}), '')        # A little slow: nothing to say
+        self.assertTrue(self.judge(host, 0.6, {1: 60}))
+        self.assertTrue(self.judge(host, 0.9, {1: 10}))             # Not quite back: it stays
+        self.assertEqual(self.judge(host, 1.0, {}), '')
+        slow = self.judge(host, 0.5, {1: 90})
+        host.status = 'Guest 1 left; their side stands still'
+        self.assertEqual(host.line(), slow)
+        host.status = 'Waiting for Guest 1…'                        # A stall says more
+        self.assertEqual(host.line(), 'Waiting for Guest 1…')
+
+    def test_someone_leaving_starts_the_judging_afresh(self):
+        _, sessions, _ = lockstep_room(self, 3)
+        self.assertTrue(self.judge(sessions[0], 0.3, {2: 90}))
+        sessions[0].on_left(2, lost=True)
+        self.assertEqual(sessions[0].line(), f'{sessions[0].name(2)} lost the connection; their side stands still')
+
+    def test_a_slow_guest_slows_the_game_and_the_line_says_why(self):
+        _, sessions, cores = lockstep_room(self, 2)
+        drive(sessions, cores, 10)
+        with mock.patch.object(netplay, 'SLOW_WINDOW', 0.5):
+            tick, deadline = 0, time.monotonic() + 1.8
+            while time.monotonic() < deadline:  # 60 ticks a second; the guest's computer manages every third
+                tick += 1
+                for session, core in zip(sessions, cores):
+                    if session.slot and tick % 3:
+                        continue
+                    for _ in range(session.frames_due()):
+                        inputs = session.exchange(busy_pads(session.slot, tick))
+                        if inputs is None:
+                            break
+                        for port, (pressed, analog) in inputs.items():
+                            core.set_input(port, pressed, analog)
+                        core.advance()
+                time.sleep(1 / 60)
+            # The guest's computer told the host it is behind: the host doesn't blame the line
+            self.assertEqual(sessions[0].line(), "Guest 1's computer can't keep up: the game runs slower to stay in step")
+            self.assertEqual(sessions[1].line(), "This computer can't keep up: the game runs slower to stay in step")
+            target = max(s.frame for s in sessions) + 10_000
+            deadline = time.monotonic() + 1.2
+            while time.monotonic() < deadline:  # Both at full speed again (here: as fast as they go)
+                run_lockstep(sessions, cores, min(target, max(s.frame for s in sessions) + 20), busy_pads)
+        self.assertEqual([s.line() for s in sessions], ['', ''])
 
 
 class TestLinkCable(unittest.TestCase):

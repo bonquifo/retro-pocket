@@ -12,7 +12,11 @@ terms. A release can't be published without its part here.
 ## Unreleased: Rooms that start by themselves
 ### New
 - Online rooms connect by themselves on Nintendo DS, Nintendo 3DS, GameCube and Wii: when the game opens, the host's emulator is already hosting and everyone else's joins it, with nothing to click. If a friend's computer is quicker than the host's, it waits for it. (On Linux, GameCube and Wii games still show what to click.)
+- If a friend's internet drops during an online game, they get back into the room by themselves when it's back (for up to three minutes), with their place kept. In NES, SNES and Nintendo 64 games, their game waits meanwhile and then carries on with everyone else's, from where the game is by then. A Game Boy link cable plugs back in.
 ### Improved
+- When an online NES, SNES or Nintendo 64 game slows down because of a slow internet connection, the game window says so, and whose connection it is when it can tell. A computer too slow for the game says so too.
+- When someone's line goes quiet in the middle of a game, the others wait for them for 10 seconds at most, then play on, and they read that the player lost the connection rather than that they left.
+- When the host closes the room or ends the game, everyone else's game window says that, instead of saying the connection was lost.
 - In GameCube and Wii rooms, each player plays as their seat in the room (the host is always player 1), whoever's game connects first, and their name in Dolphin starts with it (P1, P2...).
 ### Fixed
 - On Windows, a friend's game no longer loses its way to the host's when the emulator has to try connecting more than once.

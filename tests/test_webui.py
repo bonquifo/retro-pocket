@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -159,6 +160,23 @@ class BackendCase(unittest.TestCase):
 
     def payload(self, game_id):
         return next(g for g in self.backend.library_payload()['games'] if g['id'] == game_id)
+
+
+class OnlineStateTest(BackendCase):
+    def test_a_guest_getting_back_into_the_room_says_so(self):
+        import importlib.util
+        if importlib.util.find_spec('pygame') is None:  # The room's status comes from online_panel, which needs it
+            self.skipTest('pygame-ce not installed')
+        import lobby
+        guest = SimpleNamespace(state={'host': 'Ana', 'game': 'Test Kart', 'members': [], 'players': 2},
+                                member=1, error='', rejoining=True)
+        self.backend.online = SimpleNamespace(
+            game={'id': 'snes-x', 'title': 'Test Kart'}, view='joined', mode='lockstep', modes=['lockstep'],
+            wfc_note='', name='Me', message='', playing=True, picked=None, rooms=[], hub=None, guest=guest)
+        state = self.backend.online_state()
+        self.assertEqual((state['status'], state['tone']), (lobby.REJOINING, 'wait'))
+        guest.rejoining = False
+        self.assertEqual(self.backend.online_state()['status'], 'Playing…')
 
 
 class HelpersTest(unittest.TestCase):

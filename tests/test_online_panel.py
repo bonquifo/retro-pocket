@@ -176,13 +176,24 @@ class TestJoining(unittest.TestCase):
         """The guide names the game the guest's Retro Pocket lists in melonDS (lobby.melonds_announcement)."""
         self.panel.mode = 'melonds'
         self.panel.app.wrapped.return_value = 130  # Where the next line goes
-        self.panel.guest = mock.Mock(state={'host': 'Ana', 'game': 'Test Kart', 'members': []}, member=1, error='')
+        self.panel.guest = mock.Mock(state={'host': 'Ana', 'game': 'Test Kart', 'members': []}, member=1, error='',
+                                     rejoining=False)
         with mock.patch.object(online_panel, 'joins_by_itself', return_value=False):  # melonDS's own build
             self.panel.draw_joined(100)
         guide = self.panel.app.wrapped.call_args_list[-1].args[0]
         self.assertIn("pick Ana's game", guide)
         self.assertIn(b"Ana's game", lobby.melonds_announcement('Ana', 1))
         self.assertNotIn('127.0.0.1', guide)
+
+    def test_a_guest_getting_back_into_the_room_says_so_and_stays(self):
+        self.panel.app.wrapped.return_value = 130
+        self.panel.view, self.panel.playing = 'joined', True
+        self.panel.guest = mock.Mock(state={'host': 'Ana', 'game': 'Test Kart', 'members': []}, member=1, error='',
+                                     rejoining=True, closed=False, connected=True, started=[])
+        self.panel.update()
+        self.assertEqual(self.panel.view, 'joined')  # Still in the room while it gets back in
+        self.panel.draw_joined(100)
+        self.assertIn(lobby.REJOINING, [c.args[0] for c in self.panel.app.wrapped.call_args_list])
 
     def test_in_a_ds_room_for_more_than_two_everyone_joins_the_hosts_wireless_play(self):
         """Only the room's host reaches every other player, so the game's own wireless play has to be theirs."""

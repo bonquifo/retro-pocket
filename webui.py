@@ -837,7 +837,9 @@ class Backend:
             host = room.get('host', 'The host')
             mine = next((m for m in room.get('members', ()) if m.get('id') == guest.member), None)
             tone = 'ok'
-            if panel.playing:
+            if guest.rejoining:
+                status, tone = lobby.REJOINING, 'wait'
+            elif panel.playing:
                 status = 'Playing…'
             elif mine and mine.get('problem'):
                 status, tone = mine['problem'], 'error'

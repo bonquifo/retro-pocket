@@ -367,3 +367,19 @@ The CI builds of 77c0b36 ran beside the checkout's room code. Smash 64, Pokémon
 | Found and fixed: a friend in the host's home | The second player in the host's home pasted the code. Most routers, the simulated one included, don't lead a computer back in through their own internet address, so after 8.1 s they read "Couldn't reach the room". Now, when a code's internet address doesn't answer, the guest tries the rooms on its own network, the one on the code's port first. Only the right room lets it in (the room's key is in the code). Checked again: that player joined after 9.3 s, while the MacBook, outside the home, joined the same room in 0.2 s. |
 | Not tested | Real emulators on this PC (none are run here), and hosting from the Intel Mac or this PC inside a simulated home. |
 | Tests | 462 pass (16 skipped), pyflakes clean. |
+
+## Getting back in, and slow lines (2026-12-09)
+
+The same simulated homes, to check the two things the last section found: nobody was told why a game ran slow, and a player whose line dropped couldn't get back in. The same builds ran with this change's `lobby.py` and `netplay.py` beside them. Four players (Ubuntu hosting, the MacBook, the Intel Mac and this PC) played Smash 64 for 12,000 frames (about 200 s) while the lines changed: every home on 10–18 ms ±2 to start with, then the MacBook's home at 100 ms ±20 and 3% loss for 30 s, then back to normal, then this PC's home losing every packet for 40 s. This PC's seat again ran Retro Pocket's own software player. The Smash 64 copies were deleted afterwards.
+
+| Check | Result |
+| --- | --- |
+| The slow line | About 2 s after the MacBook's line got bad, the host, the Intel Mac and this PC read "Mac's connection is slow: the game runs slower to stay in step", and the MacBook read "Your connection to the room is slow: …". It went away about 2 s after the line was good again. |
+| Found and fixed: the wrong player named | In the first run, the MacBook's own screen named the Intel Mac's or the host's connection. A guest gets everyone's input through the host, so when its own line is slow it seems to wait for everyone. Now only the host works out whose line it is, and tells everyone. |
+| Found and fixed: an old message | In the first run, "Win's connection is slow" stayed on screen after Win had lost the connection. Now the slow message starts afresh whenever someone leaves or comes back. |
+| A line cut mid-game | 1 s into the stall, this PC read "Waiting for Una…", and 10 s in, "Connection lost: trying to get back in… Esc closes the game." The others read "Waiting for Win…", then "Win lost the connection; their side stands still", and played on. About 1 s after the line came back, this PC read "Back in the room: catching up with the game…". It took the game as it was (frame 4,602 → 6,897) and played on. The others read "Win is back in the game". The room's list read "Win lost the connection", then "Win is back", and this PC kept its place in it. |
+| In step | Both runs: every seat ended at frame 12,000 with the same machine state and 59 fps. 39 checks per run, none different. This PC missed only the 7 checks from while it was away. |
+| Found and fixed: a note that stayed | "Win is back in the game" stayed on everyone's status line until the end. It now clears after 5 s. |
+| Seen, not changed | In the first run, the MacBook's Wi-Fi held the game up for 1–2 s a few times ("Waiting for Mac…"), even before its line was slowed. That was reported correctly. |
+| Not covered | Games run in another emulator (DS, 3DS, GameCube, Wii): a player whose line drops gets back into the room, but not into the running game. Link cable games and the built-in player's games get back in, as the tests show. |
+| Tests | 479 pass (16 skipped), pyflakes clean. |
