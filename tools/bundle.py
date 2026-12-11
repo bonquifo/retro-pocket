@@ -46,23 +46,51 @@ def version():
     return '0.0.0'
 
 
-def pinned(package):
-    """The version requirements.txt pins for ``package`` (the one list Dependabot keeps current)."""
+def pinned(package, environment=None):
+    """The version requirements.txt pins for ``package`` (the one list Dependabot keeps current).
+
+    ``environment`` ({'sys_platform': 'darwin', 'platform_machine': 'x86_64'}, say) is the system a
+    build is for, when a package's version differs between systems: the first pin whose marker holds
+    there. Without it, the first pin, whatever its marker."""
     for line in (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines():
-        requirement = line.split('#', 1)[0].split(';', 1)[0].strip()
-        name, _, version = requirement.partition('==')
+        requirement, _, marker = line.split('#', 1)[0].partition(';')
+        name, _, version = requirement.strip().partition('==')
         if name.strip().lower() == package.lower() and version.strip():
-            return version.strip()
-    raise ValueError(f'requirements.txt pins no version of {package}')
+            if environment is None or marker_holds(marker, environment):
+                return version.strip()
+    raise ValueError(f'requirements.txt pins no version of {package}' + (f' for {environment}' if environment else ''))
 
 
-def pypi_wheel(package, patterns):
+def marker_holds(marker, environment):
+    """Whether a requirement's environment marker holds in ``environment``. Markers as requirements.txt
+    writes them: ``name == "value"`` or ``!=``, joined by ``and`` and ``or`` (``and`` binds first)."""
+    import re
+
+    def clause(text):
+        match = re.fullmatch(r'\s*(\w+)\s*(==|!=)\s*"([^"]*)"\s*', text)
+        if not match or match.group(1) not in environment:
+            raise ValueError(f'requirements.txt: a marker the build tools do not read: {text.strip()!r}')
+        return (environment[match.group(1)] == match.group(3)) == (match.group(2) == '==')
+
+    marker = marker.strip()
+    return not marker or any(all(clause(part) for part in alternative.split(' and '))
+                             for alternative in marker.split(' or '))
+
+
+def this_system():
+    """This computer's ``environment`` for pinned()."""
+    import platform
+    return {'sys_platform': sys.platform, 'platform_machine': platform.machine()}
+
+
+def pypi_wheel(package, patterns, environment=None):
     """(url, size, sha256) of the pinned version's wheel on PyPI, the first file matching ``patterns``.
+    ``environment``: the system the build is for (pinned()).
 
     The SHA-256 is PyPI's own (what pip checks), so the download is verified
     as pip would verify it.
     """
-    return pypi_file(package, patterns, 'bdist_wheel')
+    return pypi_file(package, patterns, 'bdist_wheel', environment)
 
 
 def pypi_source(package):
@@ -70,11 +98,11 @@ def pypi_source(package):
     return pypi_file(package, ['*.tar.gz'], 'sdist')
 
 
-def pypi_file(package, patterns, kind):
+def pypi_file(package, patterns, kind, environment=None):
     """(url, size, sha256) of the pinned version's first file of ``kind`` on PyPI matching ``patterns``."""
     import fnmatch
     import urllib.request
-    version = pinned(package)
+    version = pinned(package, environment)
     url = f'https://pypi.org/pypi/{package}/{version}/json'
     request = urllib.request.Request(url, headers={'User-Agent': 'retro-pocket-build'})
     context = None

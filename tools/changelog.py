@@ -61,8 +61,11 @@ def section(text, version):
 
 
 TEMPLATE = ROOT / '.github' / 'release-notes.md'
-# @NAME_VERSION@ in the template: the version requirements.txt pins for that package (what the builds carry).
-PLACEHOLDERS = {'PYGAME': 'pygame-ce', 'PYWEBVIEW': 'pywebview', 'PYTHONNET': 'pythonnet', 'PYOBJC': 'pyobjc-core'}
+# @NAME_VERSION@ in the template: the version requirements.txt pins for that package (what the builds carry),
+# or for a package and a system, where that system's version differs (bundle.pinned).
+PLACEHOLDERS = {'PYGAME': 'pygame-ce', 'PYWEBVIEW': 'pywebview', 'PYTHONNET': 'pythonnet', 'PYOBJC': 'pyobjc-core',
+                'CRYPTOGRAPHY': 'cryptography',
+                'INTELCRYPTOGRAPHY': ('cryptography', {'sys_platform': 'darwin', 'platform_machine': 'x86_64'})}
 
 
 def release_notes(version, changelog_text, template_text):
@@ -72,7 +75,8 @@ def release_notes(version, changelog_text, template_text):
     def pinned(match):
         if match.group(1) not in PLACEHOLDERS:
             raise ValueError(f'.github/release-notes.md: unknown placeholder {match.group(0)}')
-        return bundle.pinned(PLACEHOLDERS[match.group(1)])
+        package = PLACEHOLDERS[match.group(1)]
+        return bundle.pinned(*((package,) if isinstance(package, str) else package))
     body = re.sub(r'@([A-Z]+)_VERSION@', pinned, template_text)
     # The source the Intel Mac app's ParaLLEl N64 is built from (install_emulators.py), as its licence asks.
     import install_emulators

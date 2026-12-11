@@ -74,8 +74,10 @@ class ChangelogTest(unittest.TestCase):
         notes = changelog.release_notes('1.3.0', changelog.CHANGELOG.read_text(encoding='utf-8'), template)
         self.assertTrue(notes.startswith('## Play together online\n'))
         self.assertNotRegex(notes, '@[A-Z_]+@')
-        for package in ('pygame-ce', 'pywebview', 'pythonnet', 'pyobjc-core'):
+        for package in ('pygame-ce', 'pywebview', 'pythonnet', 'pyobjc-core', 'cryptography'):
             self.assertIn(f' {bundle.pinned(package)}', notes)
+        intel = bundle.pinned('cryptography', {'sys_platform': 'darwin', 'platform_machine': 'x86_64'})
+        self.assertIn(f'({intel} on Intel Macs)', notes)
         import install_emulators  # The Intel Mac's ParaLLEl N64 names the source it was built from
         self.assertIn(f'parallel-n64/tree/{install_emulators.PARALLEL_N64_COMMIT})', notes)
         changes =changelog.section(changelog.CHANGELOG.read_text(encoding='utf-8'), '1.3.0')

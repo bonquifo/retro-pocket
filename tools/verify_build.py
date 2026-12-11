@@ -11,6 +11,7 @@ pygame-ce and emulators, as playing a game would:
   - pygame-ce opens a window (SDL's dummy driver, or a real one with --window)
     and draws the launch screen, with the logo as its icon
   - macOS: iconutil unpacks the app icon that Info.plist names
+  - online rooms' encryption works with the build's own cryptography package
   - the mGBA core loads and emulates a test cartridge, and saves
   - each system's emulator is found and built for this CPU; DS, 3DS and (on
     Windows and macOS) GameCube/Wii use Retro Pocket's own builds
@@ -168,6 +169,27 @@ def main(argv=None):
             pg.quit()
         return f'pygame-ce {pg.version.ver}, SDL {".".join(map(str, pg.get_sdl_version()))}, {driver} {size}'
     checks.run('pygame window', window)
+
+    def room_encryption():
+        """A room's handshake and records, with the build's own cryptography (OpenSSL)."""
+        import bundle
+        import cryptography
+        import room_crypto
+        expected = bundle.pinned('cryptography', bundle.this_system())
+        if cryptography.__version__ != expected:
+            raise RuntimeError(f'cryptography {cryptography.__version__}, but requirements.txt pins {expected}')
+        if not room_crypto.available():
+            raise RuntimeError('room_crypto has no cryptography')
+        key = room_crypto.new_room_key()
+        client = room_crypto.Handshake(key, initiator=True)
+        hub = room_crypto.Handshake(key, initiator=False)
+        to_hub = hub.finish(client.hello)
+        from_hub = client.finish(hub.hello)
+        if to_hub.open(from_hub.seal(b'hello hub')) != b'hello hub' or from_hub.open(to_hub.seal(b'hi')) != b'hi':
+            raise RuntimeError('a record did not come through')
+        from cryptography.hazmat.backends.openssl import backend
+        return f'cryptography {cryptography.__version__}, {backend.openssl_version_text()}'
+    checks.run('room encryption', room_encryption)
 
     if args.check_ui:
         def library_page():

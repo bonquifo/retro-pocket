@@ -57,7 +57,12 @@ WHEELS = [('pygame-ce', ['*-cp312-cp312-macosx_*_universal2.whl', '*-cp312-cp312
           # pywebview shows the library page in macOS's WebKit through PyObjC.
           *((name, ['*-cp312-cp312-macosx_*_universal2.whl', '*-cp312-cp312-macosx_*_{arch}.whl', '*-none-any.whl'])
             for name in ('pyobjc-core', 'pyobjc-framework-Cocoa', 'pyobjc-framework-Quartz', 'pyobjc-framework-WebKit',
-                         'pyobjc-framework-Security', 'pyobjc-framework-UniformTypeIdentifiers'))]
+                         'pyobjc-framework-Security', 'pyobjc-framework-UniformTypeIdentifiers')),
+          # Online rooms' encryption: cryptography (OpenSSL), with cffi's backend. Intel Macs get an older
+          # cryptography (requirements.txt), whose wheel is universal.
+          ('cryptography', ['*-cp311-abi3-macosx_*_universal2.whl', '*-cp311-abi3-macosx_*_{arch}.whl']),
+          ('cffi', ['*-cp312-cp312-macosx_*_universal2.whl', '*-cp312-cp312-macosx_*_{arch}.whl']),
+          ('pycparser', ['*-py3-none-any.whl'])]
 
 
 @dataclass(frozen=True)
@@ -194,7 +199,8 @@ REQUIRED = {  # path in the app: must be executable
         'webview/__init__.py', 'webview/platforms/cocoa.py', 'proxy_tools/__init__.py', 'bottle.py',
         'typing_extensions.py', 'objc/__init__.py', 'AppKit/__init__.py', 'Foundation/__init__.py',
         'WebKit/__init__.py', 'Quartz/__init__.py', 'Security/__init__.py', 'UniformTypeIdentifiers/__init__.py',
-        'PyObjCTools/AppHelper.py')},
+        'PyObjCTools/AppHelper.py', 'cryptography/__init__.py', 'cryptography/hazmat/bindings/_rust.abi3.so',
+        '_cffi_backend.cpython-312-darwin.so')},
 }
 
 
@@ -283,7 +289,8 @@ def build(target: Target, output: Path):
     print(f'{app} {bundle.version()}:')
     url, size, sha256 = PYTHON[target.arch]
     python, _ = emulators.cached(url, size, sha256, CACHE)
-    wheels = [emulators.cached(*bundle.pypi_wheel(package, [p.format(arch=target.arch) for p in patterns]),
+    system = {'sys_platform': 'darwin', 'platform_machine': target.arch}  # For the pins that differ between Macs
+    wheels = [emulators.cached(*bundle.pypi_wheel(package, [p.format(arch=target.arch) for p in patterns], system),
                                CACHE)[0] for package, patterns in WHEELS]
     sources = [(emulators.cached(*bundle.pypi_source(package), CACHE)[0], packages)
                for package, packages in bundle.WEBVIEW_SOURCES]

@@ -35,9 +35,12 @@ PYTHON = ('https://github.com/astral-sh/python-build-standalone/releases/downloa
           '8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778')
 # Python packages, at the versions requirements.txt pins (resolved on PyPI at build time).
 # pywebview reaches WebView2 through pythonnet, which loads .NET with clr_loader (cffi).
+# Online rooms' encryption comes from cryptography (OpenSSL), which needs cffi's backend too.
 WHEELS = [('pygame-ce', ['*-cp312-cp312-win_amd64.whl']), *bundle.WEBVIEW_WHEELS,
           ('pythonnet', ['*-none-any.whl']), ('clr_loader', ['*-py3-none-any.whl']),
-          ('cffi', ['*-cp312-cp312-win_amd64.whl']), ('pycparser', ['*-py3-none-any.whl'])]
+          ('cffi', ['*-cp312-cp312-win_amd64.whl']), ('pycparser', ['*-py3-none-any.whl']),
+          ('cryptography', ['*-cp311-abi3-win_amd64.whl'])]
+SYSTEM = {'sys_platform': 'win32', 'platform_machine': 'AMD64'}  # For the pins that differ between systems
 SITE_PACKAGES = 'python/Lib/site-packages/'
 # Parts of the standalone Python Retro Pocket doesn't use.
 PYTHON_EXCLUDE = ('include/', 'libs/', 'Scripts/', 'tcl/', 'Lib/test/', 'Lib/idlelib/', 'Lib/turtledemo/',
@@ -57,7 +60,8 @@ REQUIRED = ('Retro Pocket.cmd', 'app.py', '_win32.py', 'updater.py', 'webui.py',
             SITE_PACKAGES + 'proxy_tools/__init__.py', SITE_PACKAGES + 'bottle.py',
             SITE_PACKAGES + 'typing_extensions.py', SITE_PACKAGES + 'pythonnet/runtime/Python.Runtime.dll',
             SITE_PACKAGES + 'clr_loader/ffi/dlls/amd64/ClrLoader.dll', SITE_PACKAGES + 'pycparser/__init__.py',
-            SITE_PACKAGES + '_cffi_backend.cp312-win_amd64.pyd',
+            SITE_PACKAGES + '_cffi_backend.cp312-win_amd64.pyd', SITE_PACKAGES + 'cryptography/__init__.py',
+            SITE_PACKAGES + 'cryptography/hazmat/bindings/_rust.pyd',
             *(f'emulators/{name}/{package.check}' for name, package in emulators.PLATFORMS['windows-x86_64'].items()))
 
 
@@ -121,7 +125,7 @@ def build(output: Path):
     zip_path = output / ZIP_NAME
     print(f'{FOLDER} {bundle.version()} (Windows):')
     python, _ = emulators.cached(*PYTHON, bundle.CACHE)
-    wheels = [emulators.cached(*bundle.pypi_wheel(package, patterns), bundle.CACHE)[0]
+    wheels = [emulators.cached(*bundle.pypi_wheel(package, patterns, SYSTEM), bundle.CACHE)[0]
               for package, patterns in WHEELS]
     sources = [(emulators.cached(*bundle.pypi_source(package), bundle.CACHE)[0], packages)
                for package, packages in bundle.WEBVIEW_SOURCES]

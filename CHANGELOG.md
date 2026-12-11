@@ -9,6 +9,10 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
+## Unreleased: Standard encryption for rooms
+### Improved
+- Online rooms are now encrypted with ChaCha20-Poly1305, the same standard secure websites use, through a widely used and reviewed library, instead of encryption Retro Pocket made itself. Everyone in a room needs this version: rooms on earlier versions can't be joined from this one, and the other way round. Retro Pocket offers the update when the library opens.
+
 ## v1.6.0: Rooms that start by themselves
 ### New
 - Online rooms connect by themselves on Nintendo DS, Nintendo 3DS, GameCube and Wii: when the game opens, the host's emulator is already hosting and everyone else's joins it, with nothing to click. If a friend's computer is quicker than the host's, it waits for it. (On Linux, GameCube and Wii games still show what to click.)

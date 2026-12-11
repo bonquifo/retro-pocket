@@ -15,78 +15,72 @@ room key, and nothing either side sends tells anyone anything about the key:
   learns the room key.
 
 After the handshake every byte travels in records: a 4-byte big-endian length,
-the bytes XORed with a SHAKE-256 key stream, and a 16-byte BLAKE2b tag over the
-record's number, length and ciphertext. Each direction has its own keys and
-numbers records from 0, so a record that was changed, replayed, reordered or
-dropped doesn't check out, and ends the connection. The first record each way
-confirms the keys: the hub sends nothing else until the connecting side's
-checked out, and that side trusts nothing until the hub's has.
+then the bytes sealed with ChaCha20-Poly1305 (RFC 8439, the AEAD that TLS 1.3
+uses too; its 16-byte tag last), with the length as the associated data. Each
+direction has its own key and nonce, derived from the session key with HKDF-SHA-512
+(RFC 5869). A record's nonce is that nonce XORed with the record's number (from 0),
+as in TLS 1.3, so a record that was changed, replayed, reordered or dropped doesn't
+check out, and ends the connection. The first record each way confirms the keys:
+the hub sends nothing else until the connecting side's checked out, and that side
+trusts nothing until the hub's has.
 
-Pure Python (hashlib only), so every build has it, checked against the draft's
-test vectors (tests/test_room_crypto.py). The arithmetic isn't constant-time;
-its secrets live for one connection.
+The ciphers come from the cryptography package (OpenSSL), which every build
+carries: X25519 for the handshake, ChaCha20-Poly1305 and HKDF. What's left here is
+CPace's own steps: hashing the room key to a point (RFC 9380's Elligator 2), and
+the transcript. Those are checked against the draft's test vectors
+(tests/test_room_crypto.py). The map to a point is Python arithmetic, not
+constant-time; it runs once per connection, on a hash of the room key and the
+session.
 """
 import hashlib
-import hmac
 import secrets
 import socket
 import struct
 
-MAGIC = b'RPX2'
+try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+except ImportError:  # Running from source without setup: rooms say so (available())
+    ChaCha20Poly1305 = None
+
+MAGIC = b'RPX3'                  # RPX2 (up to 1.6): the same handshake, with records of our own making
 SID_SIZE = 16
 CLIENT_HELLO_SIZE = len(MAGIC) + SID_SIZE + 32   # The connecting side's: session ID and share
 HUB_HELLO_SIZE = len(MAGIC) + 32                 # The hub's: its share
 TAG_SIZE = 16
+NONCE_SIZE = 12
 RECORD_MAX = 1 << 18             # Plaintext bytes in one record
 KEY_BITS = 75                    # 15 characters of an invite code
 KEY_BYTES = 10
 
 _P = 2 ** 255 - 19
 _A = 486662
-_A24 = 121665
-_BASE = (9).to_bytes(32, 'little')
 _DSI = b'CPace255'
 _CI = b'Retro Pocket room'       # The channel: a room's hub and a member, of this protocol
+_RECORDS = b'Retro Pocket room records '  # HKDF's info, then the direction
+MISSING = "Online play needs a part of Retro Pocket that is missing. Run Retro Pocket's setup again."
+
+
+def available() -> bool:
+    """Whether this computer has what rooms need (the cryptography package)."""
+    return ChaCha20Poly1305 is not None
 
 
 # ----- X25519 (RFC 7748) ---------------------------------------------------------
 
 def x25519(scalar: bytes, point: bytes) -> bytes:
+    """X25519(scalar, point), by OpenSSL; all zeros for a low-order point, whose result OpenSSL refuses."""
     if len(scalar) != 32 or len(point) != 32:
         raise ValueError('X25519 takes 32-byte values')
-    k = bytearray(scalar)
-    k[0] &= 248
-    k[31] = (k[31] & 127) | 64
-    k = int.from_bytes(k, 'little')
-    x1 = int.from_bytes(point, 'little') & ((1 << 255) - 1)
-    x1 %= _P
-    x2, z2, x3, z3, swap = 1, 0, x1, 1, 0
-    for t in range(254, -1, -1):
-        bit = (k >> t) & 1
-        swap ^= bit
-        if swap:
-            x2, x3, z2, z3 = x3, x2, z3, z2
-        swap = bit
-        a = (x2 + z2) % _P
-        aa = a * a % _P
-        b = (x2 - z2) % _P
-        bb = b * b % _P
-        e = (aa - bb) % _P
-        c = (x3 + z3) % _P
-        d = (x3 - z3) % _P
-        da = d * a % _P
-        cb = c * b % _P
-        x3 = (da + cb) * (da + cb) % _P
-        z3 = x1 * (da - cb) * (da - cb) % _P
-        x2 = aa * bb % _P
-        z2 = e * (aa + _A24 * e) % _P
-    if swap:
-        x2, x3, z2, z3 = x3, x2, z3, z2
-    return (x2 * pow(z2, _P - 2, _P) % _P).to_bytes(32, 'little')
-
-
-def public_key(secret: bytes) -> bytes:
-    return x25519(secret, _BASE)
+    if not available():
+        raise RuntimeError(MISSING)
+    try:
+        return X25519PrivateKey.from_private_bytes(scalar).exchange(X25519PublicKey.from_public_bytes(point))
+    except ValueError:  # "Error computing shared key": the result was the neutral element
+        return bytes(32)
 
 
 # ----- CPace (draft-irtf-cfrg-cpace, CPACE-X25519-SHA512) -------------------------------
@@ -138,16 +132,19 @@ def check_room_key(key) -> bytes:
 
 # ----- Handshake and records -------------------------------------------------------
 
-def _xor(data: bytes, stream: bytes) -> bytes:
-    return (int.from_bytes(data, 'big') ^ int.from_bytes(stream, 'big')).to_bytes(len(data), 'big')
+def _direction(isk: bytes, label: bytes):
+    """(key, nonce) for one direction's records, from the session key."""
+    material = HKDF(algorithm=hashes.SHA512(), length=32 + NONCE_SIZE, salt=None, info=_RECORDS + label).derive(isk)
+    return material[:32], material[32:]
 
 
 class Channel:
-    """One connection's records: seal() what to send, open() what arrived (ValueError if it doesn't check out)."""
+    """One connection's records: seal() what to send, open() what arrived (ValueError if it doesn't check out).
+    ``send`` and ``receive``: each direction's (key, nonce)."""
 
-    def __init__(self, send_key, send_mac, receive_key, receive_mac):
-        self._send_key, self._send_mac = send_key, send_mac
-        self._receive_key, self._receive_mac = receive_key, receive_mac
+    def __init__(self, send, receive):
+        self._sealer, self._send_nonce = ChaCha20Poly1305(send[0]), int.from_bytes(send[1], 'big')
+        self._opener, self._receive_nonce = ChaCha20Poly1305(receive[0]), int.from_bytes(receive[1], 'big')
         self.sent = 0
         self.received = 0
         self.buffer = bytearray()
@@ -164,11 +161,9 @@ class Channel:
         for start in range(0, len(view), RECORD_MAX):
             chunk = bytes(view[start:start + RECORD_MAX])
             header = struct.pack('!I', len(chunk))
-            number = struct.pack('!Q', self.sent)
+            nonce = (self._send_nonce ^ self.sent).to_bytes(NONCE_SIZE, 'big')
             self.sent += 1
-            cipher = _xor(chunk, hashlib.shake_256(self._send_key + number).digest(len(chunk)))
-            tag = hashlib.blake2b(number + header + cipher, key=self._send_mac, digest_size=TAG_SIZE).digest()
-            records.append(header + cipher + tag)
+            records.append(header + self._sealer.encrypt(nonce, chunk, header))
         return b''.join(records)
 
     def open(self, data) -> bytes:
@@ -183,14 +178,12 @@ class Channel:
                 break
             record = bytes(self.buffer[:end])
             del self.buffer[:end]
-            number = struct.pack('!Q', self.received)
-            cipher, tag = record[4:4 + length], record[4 + length:]
-            expected = hashlib.blake2b(number + record[:4] + cipher, key=self._receive_mac,
-                                       digest_size=TAG_SIZE).digest()
-            if not hmac.compare_digest(tag, expected):
-                raise ValueError("a record didn't check out (not this room's key?)")
+            nonce = (self._receive_nonce ^ self.received).to_bytes(NONCE_SIZE, 'big')
+            try:
+                plain.append(self._opener.decrypt(nonce, record[4:], record[:4]))
+            except InvalidTag:
+                raise ValueError("a record didn't check out (not this room's key?)") from None
             self.received += 1
-            plain.append(_xor(cipher, hashlib.shake_256(self._receive_key + number).digest(length)))
         return b''.join(plain)
 
 
@@ -199,6 +192,8 @@ class Handshake:
     hub's; the hub finish()es with the connecting side's, and then has its own ``hello`` to send."""
 
     def __init__(self, room_key: bytes, initiator: bool):
+        if not available():
+            raise RuntimeError(MISSING)
         self._prs = check_room_key(room_key)
         self._initiator = initiator
         self._scalar = secrets.token_bytes(32)
@@ -224,11 +219,8 @@ class Handshake:
         if not any(k):  # A low-order point: the neutral element
             raise ValueError('a bad share in the handshake')
         isk = session_key(sid, k, ya, b'', yb, b'')
-        keys = {label: hashlib.blake2b(label, key=isk, digest_size=32).digest()
-                for label in (b'to hub', b'to hub tag', b'from hub', b'from hub tag')}
-        to_hub = keys[b'to hub'], keys[b'to hub tag']
-        from_hub = keys[b'from hub'], keys[b'from hub tag']
-        return Channel(*to_hub, *from_hub) if self._initiator else Channel(*from_hub, *to_hub)
+        to_hub, from_hub = _direction(isk, b'to hub'), _direction(isk, b'from hub')
+        return Channel(to_hub, from_hub) if self._initiator else Channel(from_hub, to_hub)
 
 
 class SecureSocket:

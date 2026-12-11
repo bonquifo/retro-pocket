@@ -1,7 +1,9 @@
 """The rooms' handshake and records (room_crypto.py), against draft-irtf-cfrg-cpace-21's test vectors."""
 import sys
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import room_crypto as rc  # noqa: E402
@@ -119,9 +121,103 @@ class TestHandshake(unittest.TestCase):
 
     def test_other_protocols_are_refused(self):
         client = rc.Handshake(rc.new_room_key(), initiator=True)
-        for hello in (b'RPX1' + bytes(32), rc.MAGIC + bytes(31), b''):
+        for hello in (b'RPX1' + bytes(32), b'RPX2' + bytes(32), rc.MAGIC + bytes(31), b''):
             with self.subTest(hello=hello[:6]), self.assertRaisesRegex(ValueError, 'Retro Pocket room'):
                 client.finish(hello)
+        hub = rc.Handshake(rc.new_room_key(), initiator=False)
+        older = rc.Handshake(rc.new_room_key(), initiator=True).hello.replace(rc.MAGIC, b'RPX2', 1)
+        with self.assertRaisesRegex(ValueError, 'another version'):  # Retro Pocket 1.6 and before
+            hub.finish(older)
+
+
+class TestRecords(unittest.TestCase):
+    """ChaCha20-Poly1305 (RFC 8439) records, numbered as TLS 1.3 numbers its own."""
+
+    def test_rfc8439_aead_vector(self):
+        """Section 2.8.2: the cipher the records use is the standard's."""
+        sealed = rc.ChaCha20Poly1305(bytes(range(0x80, 0xa0))).encrypt(
+            H('070000004041424344454647'),
+            b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
+            b"sunscreen would be it.", H('50515253c0c1c2c3c4c5c6c7'))
+        self.assertEqual(sealed[:16], H('d31a8d34648e60db7b86afbc53ef7ec2'))
+        self.assertEqual(sealed[-16:], H('1ae10b594f09e26a7e902ecbd0600691'))
+
+    def test_a_record_is_its_length_then_the_sealed_bytes(self):
+        key, nonce = bytes(range(32)), bytes(range(100, 112))
+        channel = rc.Channel((key, nonce), (key, nonce))
+        channel.seal(b'first')
+        record = channel.seal(b'second')
+        header = (6).to_bytes(4, 'big')
+        number_one = bytes(11) + b'\x01'
+        expected = rc.ChaCha20Poly1305(key).encrypt(bytes(a ^ b for a, b in zip(nonce, number_one)), b'second', header)
+        self.assertEqual(record, header + expected)
+        self.assertEqual(len(record), 4 + 6 + rc.TAG_SIZE)
+
+    def pair(self):
+        key = rc.new_room_key()
+        client, hub = rc.Handshake(key, initiator=True), rc.Handshake(key, initiator=False)
+        to_hub = hub.finish(client.hello)
+        return client.finish(hub.hello), to_hub
+
+    def test_a_changed_record_ends_the_connection(self):
+        for where in (0, 3, 4, 7, -1):  # The length (too long, one shorter), the bytes, the tag
+            client, hub = self.pair()
+            record = bytearray(client.seal(b'move left'))
+            record[where] ^= 1
+            with self.subTest(where=where), self.assertRaises(ValueError):
+                hub.open(bytes(record))
+
+    def test_a_replayed_reordered_or_dropped_record_ends_the_connection(self):
+        client, hub = self.pair()
+        first, second = client.seal(b'one'), client.seal(b'two')
+        self.assertEqual(hub.open(first), b'one')
+        with self.assertRaises(ValueError):
+            hub.open(first)  # Again
+        client, hub = self.pair()
+        first, second = client.seal(b'one'), client.seal(b'two')
+        with self.assertRaises(ValueError):
+            hub.open(second)  # Before the first, or without it
+
+    def test_each_direction_has_its_own_keys(self):
+        """What the client sent can't be played back to it as if from the hub."""
+        client, hub = self.pair()
+        with self.assertRaises(ValueError):
+            client.open(client.seal(b'echo'))
+
+    def test_long_messages_go_in_several_records(self):
+        client, hub = self.pair()
+        data = bytes(range(256)) * (rc.RECORD_MAX // 256 * 2 + 3)
+        sealed = client.seal(data)
+        self.assertEqual(client.sent, 3)
+        received = b''.join(hub.open(sealed[i:i + 1000]) for i in range(0, len(sealed), 1000))
+        self.assertEqual(received, data)
+
+
+class TestWithoutTheLibrary(unittest.TestCase):
+    """Running from source without setup: rooms say what to do, in plain words."""
+
+    def setUp(self):
+        patcher = mock.patch.object(rc, 'ChaCha20Poly1305', None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_handshake_says_so(self):
+        self.assertFalse(rc.available())
+        with self.assertRaisesRegex(RuntimeError, 'setup again'):
+            rc.Handshake(rc.new_room_key(), initiator=True)
+
+    def test_hosting_and_joining_say_so(self):
+        import lobby
+        game = {'id': 'snes-test', 'title': 'Test Kart', 'platform': 'SNES', 'players': 2}
+        hub = lobby.Hub('Host', game, upnp=False)
+        with self.assertRaisesRegex(ValueError, 'setup again'):
+            hub.start()
+        guest = lobby.Guest(('127.0.0.1', 9), 'Guest', game, key=rc.new_room_key())
+        self.addCleanup(guest.leave)
+        deadline = time.monotonic() + 5
+        while not guest.closed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(guest.error, rc.MISSING)
 
 
 if __name__ == '__main__':

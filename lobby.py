@@ -668,6 +668,8 @@ class Hub:
 
     # Starting and stopping
     def start(self):
+        if not room_crypto.available():
+            raise ValueError(room_crypto.MISSING)
         # A port free for TCP (the room) and UDP (discovery on its network), else for TCP alone.
         # Windows keeps ranges of UDP ports for Hyper-V and WSL, which TCP may still use.
         last, tcp_only, found = None, None, None
@@ -1437,6 +1439,9 @@ class Guest:
         doesn't, so a wrong code says so without a longer wait. On a Mac that hasn't let Retro Pocket reach
         its home network yet, one there gets longer: the Mac is likely asking, and it works once allowed.
         A room whose internet address doesn't lead back here may be in this very home (_same_home)."""
+        if not room_crypto.available():
+            self.error = room_crypto.MISSING
+            return None
         started = time.monotonic()
         while True:
             try:

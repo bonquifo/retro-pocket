@@ -1,4 +1,10 @@
 pygame-ce==2.5.7
+# Online rooms' encryption (room_crypto.py): X25519, ChaCha20-Poly1305 and HKDF from OpenSSL, with cffi.
+# Since 49.0.0 cryptography publishes no wheels for Intel Macs: they keep the last that has one.
+cryptography==51.0.1; sys_platform != "darwin" or platform_machine != "x86_64"
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
+cffi==2.1.1
+pycparser==3.12
 # Python on macOS doesn't use the system's certificate store: certifi's for box art and setup downloads.
 certifi==2026.11.20; sys_platform == "darwin"
 # The library window (webui.py): pywebview shows the library page in the system's web view, Edge
@@ -10,8 +16,6 @@ bottle==0.13.5
 typing_extensions==4.16.0
 pythonnet==3.2.1; sys_platform == "win32"
 clr_loader==0.3.1; sys_platform == "win32"
-cffi==2.1.1; sys_platform == "win32"
-pycparser==3.12; sys_platform == "win32"
 pyobjc-core==13.1; sys_platform == "darwin"
 pyobjc-framework-Cocoa==13.1; sys_platform == "darwin"
 pyobjc-framework-Quartz==13.1; sys_platform == "darwin"
