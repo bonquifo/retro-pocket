@@ -1,4 +1,4 @@
-pygame-ce==2.5.7
+pygame-ce==2.5.8
 # Online rooms' encryption (room_crypto.py): X25519, ChaCha20-Poly1305 and HKDF from OpenSSL, with cffi.
 # Since 49.0.0 cryptography publishes no wheels for Intel Macs: they keep the last that has one.
 cryptography==51.0.1; sys_platform != "darwin" or platform_machine != "x86_64"
