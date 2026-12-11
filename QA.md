@@ -383,3 +383,18 @@ The same simulated homes, to check the two things the last section found: nobody
 | Seen, not changed | In the first run, the MacBook's Wi-Fi held the game up for 1–2 s a few times ("Waiting for Mac…"), even before its line was slowed. That was reported correctly. |
 | Not covered | Games run in another emulator (DS, 3DS, GameCube, Wii): a player whose line drops gets back into the room, but not into the running game. Link cable games and the built-in player's games get back in, as the tests show. |
 | Tests | 479 pass (16 skipped), pyflakes clean. |
+
+## Standard encryption for rooms (2026-12-10)
+
+Rooms' records moved from Retro Pocket's own construction (SHAKE-256 and BLAKE2b) to ChaCha20-Poly1305 from the cryptography package, with HKDF-SHA-512 keys. The handshake's X25519 moved to the package as well. Intel Macs carry cryptography 48.0.1, since later versions publish no wheels for them; everyone else carries 51.0.1. CI's builds of d7e6d36 ran these checks; no games were needed.
+
+| Check | Result |
+| --- | --- |
+| Each build, from the inside (`verify_build.py`, CI run 48705497401) | A room handshake and records with the build's own copy. Windows, Linux and Apple Silicon: cryptography 51.0.1 with OpenSSL 4.1.1. Intel Mac: 48.0.1 with OpenSSL 4.0.1. |
+| Standards (`tests/test_room_crypto.py`) | RFC 8439's ChaCha20-Poly1305 test vector. Every CPace test vector of draft-irtf-cfrg-cpace-21, now with OpenSSL's X25519, including the low-order and non-canonical points. A record is exactly its length, then the sealed bytes, with the record number in the nonce. A record that was changed, replayed, sent out of order or played back the other way ends the connection. |
+| Intel Mac hosting, this PC joining | A stand-in GameCube room on the home network: in the room after 0.11 s, 30 of 30 packets and then 1,199 of 1,199 under load came back through the room. |
+| MacBook hosting, Intel Mac joining | In the room after 0.10 s, 1,200 of 1,200 back, round trips 3.9 ms (median). |
+| Older and newer copies | An older Retro Pocket (on Ubuntu) trying the Intel Mac's room, and this version trying the older copy's room, both read at once: "That room is on another version of Retro Pocket. Both of you need the newest one: it offers to update when the library opens." |
+| Without the package | Hosting reads "Could not open a room: Online play needs a part of Retro Pocket that is missing. Run Retro Pocket's setup again.", and joining reads the same, without "Could not open a room". |
+| Speed (this PC) | A handshake takes 0.6 ms for both sides (was 1.4 ms). Records seal and open at about 1.8 GB/s (was 115 MB/s). |
+| Tests | 487 pass (16 skipped), pyflakes clean. |
