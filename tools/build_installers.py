@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bundle  # noqa: E402
@@ -50,8 +51,14 @@ def macos(archive: Path, work: Path):
     subprocess.run(['/usr/bin/ditto', '-x', '-k', str(archive), str(work)], check=True)
     (work / 'Applications').symlink_to('/Applications')
     output = archive.with_suffix('.dmg')
-    subprocess.run(['/usr/bin/hdiutil', 'create', '-volname', 'Retro Pocket', '-srcfolder', str(work),
-                    '-format', 'UDZO', '-ov', str(output)], check=True)
+    create = ['/usr/bin/hdiutil', 'create', '-volname', 'Retro Pocket', '-srcfolder', str(work),
+              '-format', 'UDZO', '-ov', str(output)]
+    # "Resource busy" happens while macOS still scans what was just unpacked: try again.
+    for _ in range(5):
+        if not subprocess.run(create).returncode:
+            return output
+        time.sleep(15)
+    subprocess.run(create, check=True)
     return output
 
 

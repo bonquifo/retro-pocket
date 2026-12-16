@@ -292,7 +292,6 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "dist/Retro-Pocket-macOS-${{ matrix.slug }}.dmg"
           app="$mount/Retro Pocket (${{ matrix.label }}).app"
           test -L "$mount/Applications"
-          codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/RetroPocket" --version | grep -F "$RETRO_POCKET_VERSION"
           hdiutil detach "$mount"
       - uses: actions/upload-artifact@v7

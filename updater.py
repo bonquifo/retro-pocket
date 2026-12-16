@@ -459,6 +459,8 @@ function Retry([scriptblock]$Step) {
   for ($i = 1; $i -le 60; $i++) { try { & $Step; return $true } catch { Start-Sleep -Milliseconds 500 } }
   return $false
 }
+# -File hands a list over as one string, its items joined by commas.
+$Preserve = @($Preserve | ForEach-Object { $_ -split ',' })
 function Start-Library {  # Whichever version is in place now (unless running unattended)
   $python = Join-Path $Root 'python\pythonw.exe'
   if ($Relaunch -and (Test-Path -LiteralPath $python)) {
