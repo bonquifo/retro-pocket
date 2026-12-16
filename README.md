@@ -4,6 +4,8 @@
 
 A game library and player for Pokémon, Mario, Kirby, Smash Bros. and Zelda games, for Linux, Windows and macOS (Apple Silicon and Intel), with online play between all of them (see Online play).
 
+**Website, with downloads and setup instructions:** <https://bonquifo.github.io/retro-pocket/>
+
 ## Downloads
 
 Download the latest version from the [Releases page](https://github.com/bonquifo/retro-pocket/releases/latest). Once installed, it updates itself (see Updates). Every push to `main` also builds and checks all four versions on GitHub Actions; those builds are under **Artifacts** on each run of the [Actions page](https://github.com/bonquifo/retro-pocket/actions/workflows/build.yml) for two weeks.
