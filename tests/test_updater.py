@@ -63,7 +63,8 @@ class InstallationTest(unittest.TestCase):
         folder.mkdir()
         (folder / 'build-info.json').write_text(build_info('1.0.0'))
         build = updater.installation(folder)
-        self.assertEqual((build.version, build.kind, build.root, build.preserve), ('1.0.0', 'windows', folder, ('roms',)))
+        self.assertEqual((build.version, build.kind, build.root, build.preserve),
+                         ('1.0.0', 'windows', folder, ('roms', 'unins000.exe', 'unins000.dat')))
         self.assertEqual(build.repository, 'someone/retro-pocket')
 
         linux = self.root / 'retro-pocket'

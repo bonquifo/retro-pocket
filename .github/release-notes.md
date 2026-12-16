@@ -2,12 +2,14 @@ Retro Pocket is a game library and player for Pokémon, Mario, Kirby, Zelda and 
 
 ## Downloads
 
-| File | For | To start |
+| Download | For | To start |
 | --- | --- | --- |
-| `Retro-Pocket-Windows.zip` | Windows 10 and 11, 64-bit | Unzip anywhere, put your dumps in the `roms` folder, and double-click **Retro Pocket.cmd**. Python and the emulators are included. |
-| `Retro-Pocket-macOS-Apple-Silicon.zip` | Macs with an M-series chip, macOS 11 or later | Unzip and move the app to Applications. Open it once; macOS blocks it because it isn't signed with an Apple developer ID, so choose **Open Anyway** in System Settings → Privacy & Security. Put your dumps in `~/Retro Pocket/roms`. |
-| `Retro-Pocket-macOS-Intel.zip` | Intel Macs, macOS 10.15 or later (also runs on Apple Silicon under Rosetta) | As for Apple Silicon. |
-| `Retro-Pocket-Linux.tar.gz` | 64-bit Linux | Unpack, install the emulators and web view from your distribution (Ubuntu: `sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libretro-mgba desmume mupen64plus-ui-console mupen64plus-video-glide64mk2`), then run `./setup.sh` and `./RetroPocket.sh`. |
+| `Retro-Pocket-Windows-Setup.exe` | Windows 10 and 11, 64-bit | Run it, then open **Retro Pocket** from the Start menu. Windows may warn about it, as it isn't signed: choose **More info**, then **Run anyway**. Put your dumps in the folder **Retro Pocket games folder** opens. |
+| `Retro-Pocket-macOS-Apple-Silicon.dmg` | Macs with an M-series chip, macOS 11 or later | Open it and drag the app to Applications. Open it once; macOS blocks it because it isn't signed with an Apple developer ID, so choose **Open Anyway** in System Settings → Privacy & Security. Put your dumps in `~/Retro Pocket/roms`. |
+| `Retro-Pocket-macOS-Intel.dmg` | Intel Macs, macOS 10.15 or later (also runs on Apple Silicon under Rosetta) | As for Apple Silicon. |
+| `Retro-Pocket-Linux.run` | 64-bit Linux | Install the web view from your distribution (Ubuntu: `sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libopengl0`), then run `chmod +x Retro-Pocket-Linux.run && ./Retro-Pocket-Linux.run`. |
+
+The `.zip` and `.tar.gz` files are the same programs without an installer. Installed copies update from them.
 
 **Updating:** Retro Pocket 1.1.0 and later find new releases themselves and offer to update. Your saves, settings and ROMs are kept. Version 1.0.0 predates this, so replace it by hand once: put the new version where the old one was, and move your `roms` folder over on Windows and Linux.
 

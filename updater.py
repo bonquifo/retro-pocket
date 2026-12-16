@@ -147,7 +147,8 @@ def installation(app_dir=None):
         preserve = ()  # The ROM folder is ~/Retro Pocket/roms, outside the app
     else:
         root = app_dir
-        preserve = ('roms', '.venv') if kind == 'linux' else ('roms',)
+        # unins000.*: the Windows installer's uninstaller, where the copy was installed with it.
+        preserve = ('roms', '.venv') if kind == 'linux' else ('roms', 'unins000.exe', 'unins000.dat')
     return Installation(version, kind, asset, repository, root, preserve)
 
 

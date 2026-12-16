@@ -9,6 +9,10 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
+## Unreleased: Installers
+### New
+- Retro Pocket now has an installer for each system: a setup program for Windows, a disk image for Macs and an installer for Linux.
+
 ## v1.7.0: Standard encryption for rooms
 ### Improved
 - Online rooms are now encrypted with ChaCha20-Poly1305, the same standard secure websites use, through a widely used and reviewed library, instead of encryption Retro Pocket made itself. Everyone in a room needs this version: rooms on earlier versions can't be joined from this one, and the other way round. Retro Pocket offers the update when the library opens.

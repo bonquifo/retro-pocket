@@ -140,10 +140,30 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Update an older copy to this build
         run: .venv\Scripts\python tools\check_update.py dist\Retro-Pocket-Windows.zip
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          .venv\Scripts\python tools\build_installers.py dist\Retro-Pocket-Windows.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install it, start it, uninstall it
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'installed'
+          Start-Process dist\Retro-Pocket-Windows-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=$dir" -Wait
+          $output = & "$dir\python\python.exe" "$dir\app.py" --version
+          if ("$output" -notlike "*$env:RETRO_POCKET_VERSION*") { throw "installed copy reports: $output" }
+          Set-Content "$dir\roms\my game.gb" 'kept'
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$dir\python"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\python") { throw 'uninstalling left Python behind' }
+          if (-not (Test-Path "$dir\roms\my game.gb")) { throw 'uninstalling removed a game' }
       - uses: actions/upload-artifact@v7
         with:
           name: Retro-Pocket-Windows
-          path: dist/Retro-Pocket-Windows.zip
+          path: |
+            dist/Retro-Pocket-Windows.zip
+            dist/Retro-Pocket-Windows-Setup.exe
           retention-days: 14
           compression-level: 0
 
@@ -181,10 +201,24 @@ jobs:
             --expect-version "$RETRO_POCKET_VERSION"
       - name: Update an older copy to this build
         run: .venv/bin/python tools/check_update.py dist/Retro-Pocket-Linux.tar.gz
+      - name: Build the installer, and install with it twice
+        run: |
+          .venv/bin/python tools/build_installers.py dist/Retro-Pocket-Linux.tar.gz
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME"
+          dist/Retro-Pocket-Linux.run
+          installed="$HOME/Applications/retro-pocket"
+          echo kept > "$installed/roms/my game.gb"
+          dist/Retro-Pocket-Linux.run
+          test -f "$installed/roms/my game.gb"
+          test -f "$HOME/.local/share/applications/retro-pocket.desktop"
+          "$installed/.venv/bin/python" "$installed/app.py" --version | grep -F "$RETRO_POCKET_VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: Retro-Pocket-Linux
-          path: dist/Retro-Pocket-Linux.tar.gz
+          path: |
+            dist/Retro-Pocket-Linux.tar.gz
+            dist/Retro-Pocket-Linux.run
           retention-days: 14
           compression-level: 0
 
@@ -251,10 +285,22 @@ jobs:
         run: |
           .venv/bin/python tools/check_update.py "dist/Retro-Pocket-macOS-${{ matrix.slug }}.zip" \
             ${{ env.SIGN == 'true' && '--signed' || '' }}
+      - name: Build the disk image, and check the app in it
+        run: |
+          .venv/bin/python tools/build_installers.py "dist/Retro-Pocket-macOS-${{ matrix.slug }}.zip"
+          mount="$RUNNER_TEMP/disk"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "dist/Retro-Pocket-macOS-${{ matrix.slug }}.dmg"
+          app="$mount/Retro Pocket (${{ matrix.label }}).app"
+          test -L "$mount/Applications"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/RetroPocket" --version | grep -F "$RETRO_POCKET_VERSION"
+          hdiutil detach "$mount"
       - uses: actions/upload-artifact@v7
         with:
           name: Retro-Pocket-macOS-${{ matrix.slug }}
-          path: dist/Retro-Pocket-macOS-${{ matrix.slug }}.zip
+          path: |
+            dist/Retro-Pocket-macOS-${{ matrix.slug }}.zip
+            dist/Retro-Pocket-macOS-${{ matrix.slug }}.dmg
           retention-days: 14
           compression-level: 0
 
@@ -272,13 +318,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish the four checked builds
+      - name: Publish the checked installers and builds
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cd dist
-          test "$(ls | wc -l)" -eq 4
+          test "$(ls | wc -l)" -eq 8  # An installer and an update archive for each of the four
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
           cd ..
