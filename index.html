@@ -62,22 +62,22 @@ footer { margin-top: 48px; padding-bottom: 40px; color: var(--muted); font-size:
     <div class="card">
       <h3>Windows</h3>
       <p>64-bit Windows. Nothing else to install.</p>
-      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-Windows.zip">Download for Windows</a>
+      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-Windows-Setup.exe">Download for Windows</a>
     </div>
     <div class="card">
       <h3>Mac with an Apple chip</h3>
       <p>M1 or newer. macOS 11 or later (3DS games need 13.4).</p>
-      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-macOS-Apple-Silicon.zip">Download for Apple Silicon</a>
+      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-macOS-Apple-Silicon.dmg">Download for Apple Silicon</a>
     </div>
     <div class="card">
       <h3>Mac with an Intel chip</h3>
       <p>macOS 10.15 or later (3DS games need 13.4).</p>
-      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-macOS-Intel.zip">Download for Intel Mac</a>
+      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-macOS-Intel.dmg">Download for Intel Mac</a>
     </div>
     <div class="card">
       <h3>Linux</h3>
       <p>64-bit (x86_64). Needs a few steps in a terminal.</p>
-      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-Linux.tar.gz">Download for Linux</a>
+      <a class="button" href="https://github.com/bonquifo/retro-pocket/releases/latest/download/Retro-Pocket-Linux.run">Download for Linux</a>
     </div>
   </div>
   <p><strong>Which Mac do I have?</strong> Open the Apple menu and choose <em>About This Mac</em>. “Chip: Apple M…” means Apple chip. “Processor: … Intel” means Intel.</p>
@@ -86,16 +86,16 @@ footer { margin-top: 48px; padding-bottom: 40px; color: var(--muted); font-size:
   <details>
     <summary>Windows</summary>
     <ol>
-      <li>Right-click the downloaded <code>Retro-Pocket-Windows.zip</code> and choose <strong>Extract All</strong>. Don’t run it from inside the zip.</li>
-      <li>Open the <code>Retro Pocket</code> folder and double-click <strong>Retro Pocket.cmd</strong>.</li>
-      <li>If Windows shows a warning, choose <strong>Run</strong> (or <strong>More info</strong>, then <strong>Run anyway</strong>).</li>
-      <li>Put your games in the <code>roms</code> folder inside the <code>Retro Pocket</code> folder.</li>
+      <li>Double-click the downloaded <code>Retro-Pocket-Windows-Setup.exe</code>.</li>
+      <li>If Windows shows “Windows protected your PC”, choose <strong>More info</strong>, then <strong>Run anyway</strong>. The installer isn’t signed, so Windows doesn’t know it.</li>
+      <li>Click through the installer, then open <strong>Retro Pocket</strong> from the Start menu.</li>
+      <li>To add games, open <strong>Retro Pocket games folder</strong> from the Start menu and copy them in.</li>
     </ol>
   </details>
   <details>
     <summary>Mac</summary>
     <ol>
-      <li>Double-click the downloaded zip, then move the app into <strong>Applications</strong>.</li>
+      <li>Open the downloaded <code>.dmg</code> file and drag the app onto <strong>Applications</strong>.</li>
       <li>Open the app once. macOS will block it, because the app isn’t signed with an Apple developer ID.</li>
       <li>On macOS 15 or later: open <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>.<br>On macOS 14 or earlier: Control-click the app and choose <strong>Open</strong>.</li>
       <li>If your Mac asks to let Retro Pocket find devices on your network, or accept incoming connections, choose <strong>Allow</strong>.</li>
@@ -107,18 +107,16 @@ footer { margin-top: 48px; padding-bottom: 40px; color: var(--muted); font-size:
     <ol>
       <li>Install what it needs:
         <pre>sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libopengl0</pre></li>
-      <li>In the folder with the download, unpack it and run setup:
-        <pre>tar -xzf Retro-Pocket-Linux.tar.gz
-cd retro-pocket
-./setup.sh</pre></li>
-      <li>Put your games in the <code>roms</code> folder, then start it:
-        <pre>./RetroPocket.sh</pre></li>
+      <li>In the folder with the download, run the installer:
+        <pre>chmod +x Retro-Pocket-Linux.run
+./Retro-Pocket-Linux.run</pre></li>
+      <li>Put your games in <code>~/Applications/retro-pocket/roms</code>, then open <strong>Retro Pocket</strong> from the applications menu.</li>
       <li>For GameCube and Wii games, also run <code>sudo apt install dolphin-emu</code>.</li>
     </ol>
   </details>
 
   <h2 id="games">3. Add your games</h2>
-  <p>Copy your game files into the <code>roms</code> folder. Subfolders are fine, and file names don’t matter. Unzip them first. Games the app recognises show <strong>Ready to play</strong>. The first check can take a few minutes for large games.</p>
+  <p>Copy your game files into the games folder from the install steps (<code>roms</code>). Subfolders are fine, and file names don’t matter. Unzip them first. Games the app recognises show <strong>Ready to play</strong>. The first check can take a few minutes for large games.</p>
   <table>
     <tr><th>System</th><th>File types</th></tr>
     <tr><td>NES, Super NES</td><td><code>.nes</code> <code>.sfc</code> <code>.smc</code></td></tr>
@@ -157,6 +155,7 @@ cd retro-pocket
   <h2 id="updates">Updates and older versions</h2>
   <p>Retro Pocket tells you when a newer version is out. One click installs it, and your games and saves stay.</p>
   <p>Older versions:
+    <a href="https://github.com/bonquifo/retro-pocket/releases/tag/v1.8.0">1.8.0</a> ·
     <a href="https://github.com/bonquifo/retro-pocket/releases/tag/v1.7.0">1.7.0</a> ·
     <a href="https://github.com/bonquifo/retro-pocket/releases/tag/v1.6.0">1.6.0</a> ·
     <a href="https://github.com/bonquifo/retro-pocket/releases/tag/v1.5.0">1.5.0</a> ·
