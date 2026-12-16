@@ -10,12 +10,14 @@ A game library and player for Pokémon, Mario, Kirby, Smash Bros. and Zelda game
 
 Download the latest version from the [Releases page](https://github.com/bonquifo/retro-pocket/releases/latest). Once installed, it updates itself (see Updates). Every push to `main` also builds and checks all four versions on GitHub Actions; those builds are under **Artifacts** on each run of the [Actions page](https://github.com/bonquifo/retro-pocket/actions/workflows/build.yml) for two weeks.
 
-| Version | File | To start |
+| Version | Installer | To start |
 | --- | --- | --- |
-| Windows (64-bit) | `Retro-Pocket-Windows.zip` | Unzip anywhere and double-click **Retro Pocket.cmd**. Everything is included: Python and the emulators. Put dumps in its `roms` folder |
-| Linux (x86_64) | `Retro-Pocket-Linux.tar.gz` | Unpack, run `./setup.sh` (it downloads the emulators that run on any distribution; see Run on Ubuntu for the rest), then `./RetroPocket.sh` |
-| macOS, Apple Silicon | `Retro-Pocket-macOS-Apple-Silicon.zip` | See Run on macOS |
-| macOS, Intel | `Retro-Pocket-macOS-Intel.zip` | See Run on macOS |
+| Windows (64-bit) | `Retro-Pocket-Windows-Setup.exe` | Run it, then open **Retro Pocket** from the Start menu. Everything is included: Python and the emulators. **Retro Pocket games folder** in the Start menu is where dumps go |
+| macOS, Apple Silicon | `Retro-Pocket-macOS-Apple-Silicon.dmg` | Open it and drag the app to Applications; see Run on macOS |
+| macOS, Intel | `Retro-Pocket-macOS-Intel.dmg` | As for Apple Silicon |
+| Linux (x86_64) | `Retro-Pocket-Linux.run` | `chmod +x Retro-Pocket-Linux.run && ./Retro-Pocket-Linux.run` installs into `~/Applications/retro-pocket` and adds it to the applications menu; see Run on Ubuntu for the packages it needs |
+
+Releases also carry `Retro-Pocket-Windows.zip`, the two macOS `.zip` files and `Retro-Pocket-Linux.tar.gz`: the same programs without an installer, which installed copies update from. `tools/build_installers.py` makes an installer from one of them.
 
 No version includes or downloads games. To build them yourself, run `tools/build_windows.py`, `tools/build_linux.py` or `tools/build_macos.py` (each runs on any OS and writes to `dist/`; the Linux one builds its network helper on Linux, or leaves it out with `--without-network-helper`). `tools/verify_build.py` then checks a build from the inside with its own Python, as CI does: the mGBA core emulating a test cartridge, each emulator found and built for the right CPU, box art over HTTPS, and on macOS and Windows the emulators starting.
 

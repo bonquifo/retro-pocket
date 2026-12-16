@@ -9,7 +9,7 @@ release (tools/changelog.py), and Retro Pocket's Patch Notes page shows it,
 so write for the people playing: plain words, no file names or programming
 terms. A release can't be published without its part here.
 
-## Unreleased: Installers
+## v1.8.0: Installers
 ### New
 - Retro Pocket now has an installer for each system: a setup program for Windows, a disk image for Macs and an installer for Linux.
 
