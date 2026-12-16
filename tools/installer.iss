@@ -3,7 +3,6 @@
 ; go on updating itself.
 #define App "Retro Pocket"
 #define Python "{app}\python\pythonw.exe"
-#define Script """{app}\app.py"""
 #define Icon "{app}\frontend\ui\catalog\img\retro-pocket.ico"
 
 [Setup]
@@ -31,12 +30,12 @@ Name: desktopicon; Description: "Add a shortcut to the desktop"
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#App}"; Filename: "{#Python}"; Parameters: "{#Script}"; WorkingDir: "{app}"; IconFilename: "{#Icon}"
-Name: "{autodesktop}\{#App}"; Filename: "{#Python}"; Parameters: "{#Script}"; WorkingDir: "{app}"; IconFilename: "{#Icon}"; Tasks: desktopicon
+Name: "{autoprograms}\{#App}"; Filename: "{#Python}"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{#Icon}"
+Name: "{autodesktop}\{#App}"; Filename: "{#Python}"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{#Icon}"; Tasks: desktopicon
 Name: "{autoprograms}\{#App} games folder"; Filename: "{app}\roms"
 
 [Run]
-Filename: "{#Python}"; Parameters: "{#Script}"; WorkingDir: "{app}"; Description: "Start Retro Pocket"; Flags: nowait postinstall skipifsilent
+Filename: "{#Python}"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; Description: "Start Retro Pocket"; Flags: nowait postinstall skipifsilent
 
 ; Updates add and change files the installer never saw. Everything but the games folder goes.
 [UninstallDelete]
